@@ -915,3 +915,65 @@ class TestSessionLogPropose:
             json={"universe_id": str(uuid4()), "story_id": str(uuid4()), "log_text": ""},
         )
         assert resp.status_code == 422
+
+
+class TestLookupLatencyLogging:
+    """L4: every LLM-backed /gm/lookup call emits GM_LOOKUP_LATENCY and warns
+    past the 30s G11 protocol budget (LATENCY_OPTIMIZATION_PLAN.md)."""
+
+    def test_log_lookup_latency_emits_info_under_budget(self):
+        import time as _time
+
+        from monitor_ui.routers.gm_tools import _log_lookup_latency
+
+        with patch("monitor_ui.routers.gm_tools.log") as mock_log:
+            _log_lookup_latency("improvise:name", started=_time.perf_counter())
+        mock_log.info.assert_called_once()
+        args = mock_log.info.call_args.args
+        assert args[0].startswith("GM_LOOKUP_LATENCY")
+        assert args[1] == "improvise:name"
+        mock_log.warning.assert_not_called()
+
+    def test_log_lookup_latency_warns_over_budget(self):
+        import time as _time
+
+        from monitor_ui.routers.gm_tools import LOOKUP_LATENCY_BUDGET_S, _log_lookup_latency
+
+        with patch("monitor_ui.routers.gm_tools.log") as mock_log:
+            _log_lookup_latency("improvise:name", started=_time.perf_counter() - (LOOKUP_LATENCY_BUDGET_S + 5))
+        mock_log.info.assert_called_once()
+        mock_log.warning.assert_called_once()
+        assert mock_log.warning.call_args.args[0].startswith("GM_LOOKUP_OVER_BUDGET")
+
+    def test_improvise_endpoint_logs_latency(self):
+        universe_id = uuid4()
+        with (
+            patch("monitor_ui.routers.gm_tools.light_table_agent") as mock_light,
+            patch("monitor_ui.routers.gm_tools._log_lookup_latency") as mock_log_lat,
+        ):
+            agent = mock_light.return_value
+            agent.suggest_names = AsyncMock(return_value=SimpleNamespace(names=["Tovin"], rationale="fits"))
+            resp = client.post(
+                "/api/gm/lookup/improvise",
+                json={"universe_id": str(universe_id), "kind": "name", "context": "a dock warden"},
+            )
+
+        assert resp.status_code == 200
+        mock_log_lat.assert_called_once()
+        assert mock_log_lat.call_args.args[0] == "improvise:name"
+
+    def test_improvise_endpoint_logs_latency_on_failure(self):
+        universe_id = uuid4()
+        with (
+            patch("monitor_ui.routers.gm_tools.light_table_agent") as mock_light,
+            patch("monitor_ui.routers.gm_tools._log_lookup_latency") as mock_log_lat,
+        ):
+            agent = mock_light.return_value
+            agent.suggest_names = AsyncMock(side_effect=RuntimeError("provider down"))
+            resp = client.post(
+                "/api/gm/lookup/improvise",
+                json={"universe_id": str(universe_id), "kind": "name", "context": "a dock warden"},
+            )
+
+        assert resp.status_code == 500
+        mock_log_lat.assert_called_once()

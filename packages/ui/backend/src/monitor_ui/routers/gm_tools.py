@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -131,6 +132,24 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(dependencies=[Depends(resource_route_guard)])
 log = structlog.get_logger()
+
+# G11 table-test protocol budget for one /gm/lookup call, in seconds (L4,
+# docs/architecture/LATENCY_OPTIMIZATION_PLAN.md). The preflight script
+# measures this externally; this logs it in production.
+LOOKUP_LATENCY_BUDGET_S = 30.0
+
+
+def _log_lookup_latency(kind: str, started: float) -> None:
+    """Emit ``GM_LOOKUP_LATENCY kind=... ms=...``; warn past the 30s budget."""
+    elapsed_s = time.perf_counter() - started
+    log.info("GM_LOOKUP_LATENCY kind=%s ms=%.0f", kind, elapsed_s * 1000.0)
+    if elapsed_s > LOOKUP_LATENCY_BUDGET_S:
+        log.warning(
+            "GM_LOOKUP_OVER_BUDGET kind=%s ms=%.0f budget_s=%.0f",
+            kind,
+            elapsed_s * 1000.0,
+            LOOKUP_LATENCY_BUDGET_S,
+        )
 
 
 async def _require_capture_scope(
@@ -1361,6 +1380,7 @@ async def lookup_party_knowledge(
         )
 
     agent = GmTableAgent()
+    started = time.perf_counter()
     try:
         return await agent.party_knowledge(
             universe_id=req.universe_id,
@@ -1372,6 +1392,8 @@ async def lookup_party_knowledge(
     except Exception as exc:
         log.warning("party_knowledge_failed", universe_id=str(req.universe_id), error=str(exc))
         raise HTTPException(status_code=500, detail=f"Failed to look up party knowledge: {exc}") from exc
+    finally:
+        _log_lookup_latency("party-knowledge", started)
 
 
 @router.post("/gm/lookup/last-session", response_model=LastSessionResponse)
@@ -1446,6 +1468,7 @@ async def lookup_improvise(
     """A name or a complication on demand (CF-4)."""
     await require_universe_owner(db, principal, req.universe_id)
     agent = light_table_agent()
+    started = time.perf_counter()
     try:
         if req.kind == "name":
             names = await agent.suggest_names(
@@ -1474,6 +1497,8 @@ async def lookup_improvise(
     except Exception as exc:
         log.warning("improvise_failed", universe_id=str(req.universe_id), error=str(exc))
         raise HTTPException(status_code=500, detail=f"Failed to generate suggestions: {exc}") from exc
+    finally:
+        _log_lookup_latency(f"improvise:{req.kind}", started)
 
 
 @router.post("/gm/lookup/rules", response_model=RulesAnswer)
@@ -1495,6 +1520,7 @@ async def lookup_rules(
             detail="Provide system_id, or a universe with a bound game system.",
         )
     agent = GmTableAgent()
+    started = time.perf_counter()
     try:
         return await agent.answer_rules(system_id=system_id, question=req.question)
     except (QuotaExceededError, OwnerViolationError):
@@ -1502,6 +1528,8 @@ async def lookup_rules(
     except Exception as exc:
         log.warning("rules_lookup_failed", system_id=str(system_id), error=str(exc))
         raise HTTPException(status_code=500, detail=f"Failed to answer the rules question: {exc}") from exc
+    finally:
+        _log_lookup_latency("rules", started)
 
 
 def _session_log_flags(

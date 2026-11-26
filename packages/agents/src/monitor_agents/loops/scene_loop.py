@@ -20,6 +20,7 @@ Invariants (from CONVERSATIONAL_LOOPS.md):
 
 from __future__ import annotations
 
+import os
 import structlog
 
 import anyio
@@ -102,6 +103,46 @@ def _timed_node(fn):
             logger.info("SCENE_SPAN %s=%.0fms", fn.__name__, (time.perf_counter() - t0) * 1000)
 
     return _wrapper
+
+
+# End-to-end turn-latency target (docs/architecture/LATENCY_OPTIMIZATION_PLAN.md).
+# STATUS.md's "< 40s per turn" is a p95 target; turns past it get a warning.
+_DEFAULT_TURN_LATENCY_TARGET_S = 40.0
+
+
+def turn_latency_target_s() -> float:
+    """Per-turn latency target in seconds, overridable via MONITOR_TURN_LATENCY_TARGET_S."""
+    raw = os.environ.get("MONITOR_TURN_LATENCY_TARGET_S", "").strip()
+    if not raw:
+        return _DEFAULT_TURN_LATENCY_TARGET_S
+    try:
+        value = float(raw)
+    except ValueError:
+        return _DEFAULT_TURN_LATENCY_TARGET_S
+    return value if value > 0 else _DEFAULT_TURN_LATENCY_TARGET_S
+
+
+def _record_turn_latency(scene_id: UUID, elapsed_s: float) -> float:
+    """Emit the end-to-end turn lines for one SceneLoop.run (L1).
+
+    Logs ``SCENE_TURN_MS`` (grep-able, like SCENE_SPAN), observes the
+    ``scene.turn_ms`` histogram, and warns ``TURN_OVER_TARGET`` when the turn
+    exceeds the target. Returns the elapsed milliseconds.
+    """
+    from monitor_agents.utils.metrics import metrics
+
+    elapsed_ms = elapsed_s * 1000.0
+    logger.info("SCENE_TURN_MS scene=%s %.0fms", scene_id, elapsed_ms)
+    metrics.observe("scene.turn_ms", elapsed_ms)
+    target_s = turn_latency_target_s()
+    if elapsed_s > target_s:
+        logger.warning(
+            "TURN_OVER_TARGET scene=%s ms=%.0f target_s=%.0f",
+            scene_id,
+            elapsed_ms,
+            target_s,
+        )
+    return elapsed_ms
 
 
 # =============================================================================
@@ -441,6 +482,9 @@ class SceneState(BaseModel):
     # {"error_class": str, "message": str} or None. Surfaced to the
     # frontend so the player sees why this turn feels flatter than usual.
     degraded: dict[str, Any] | None = None
+    # End-to-end wall time of this turn's SceneLoop.run, set by run() itself
+    # (L1, LATENCY_OPTIMIZATION_PLAN.md). Not set by any node.
+    turn_latency_ms: float | None = None
 
     # Resource engine outputs (Fase Alto)
     pending_spends: list[dict[str, Any]] = Field(default_factory=list)
@@ -2250,7 +2294,9 @@ class SceneLoop:
             if gm_profile:
                 initial.gm_profile = gm_profile
 
+            turn_started = time.perf_counter()
             result = await compiled.ainvoke(initial.model_dump(exclude=set(_CARRIED_CHANNELS)), config=config)
+            result["turn_latency_ms"] = _record_turn_latency(self.scene_id, time.perf_counter() - turn_started)
 
             # Reaching max_turns ends the scene too; tell the caller so it can move on.
             if result.get("turns_count", 0) >= self.max_turns:

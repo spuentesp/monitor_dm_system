@@ -845,69 +845,95 @@ async def _execute_wrap_up(
             bootstrap_story_scene=_bootstrap_story_scene,
         )
 
-    # 2. Recap (kept for persistence below).
-    recap_text = ""
-    if story_id and universe_id:
+    # 2-4 + CF-12 run concurrently (L3, LATENCY_OPTIMIZATION_PLAN.md): the
+    # recap, the canon tally, the prep teaser and the arc-recap refresh are
+    # independent — none needs another's output — so they share one critical
+    # path instead of four serial LLM/DB calls. Each step keeps its own
+    # failure fallback so one failing step cannot fail the wrap-up.
+
+    async def _recap_step() -> str:
+        if not (story_id and universe_id):
+            return ""
         try:
             from monitor_agents.recap.agent import RecapAgent
 
             agent = RecapAgent()
-            recap_text = await agent.generate_recap(
+            return await agent.generate_recap(
                 story_id=uuid.UUID(story_id),
                 universe_id=uuid.UUID(universe_id),
                 tone_context="Evocative narrative summary for the GM.",
             )
         except ImportError:
-            recap_text = "The recap engine is not available right now."
+            return "The recap engine is not available right now."
         except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
             logger.warning("Wrap-up recap failed (session=%s): %s", session_id, exc)
-            recap_text = "I couldn't gather the story threads right now."
+            return "I couldn't gather the story threads right now."
+
+    async def _canon_step() -> tuple[int, int, int, list[WrapUpCanonItem]]:
+        accepted = rejected = pending = 0
+        canon_items: list[WrapUpCanonItem] = []
+        if story_id and _WRAP_UP_READS_AVAILABLE:
+            try:
+                # reason: `resp` would need an explicit annotation because `_run_sync_read`'s `func` is typed as bare `callable` (not Callable), so mypy cannot infer the return at the call site
+                resp = await _run_sync_read(  # type: ignore
+                    mongodb_list_proposed_changes,
+                    ProposedChangeFilter(story_id=uuid.UUID(story_id), limit=1000),
+                )
+                for proposal in resp.proposed_changes:
+                    status = proposal.status.value
+                    if status == "accepted":
+                        accepted += 1
+                    elif status == "rejected":
+                        rejected += 1
+                    else:
+                        pending += 1
+                    canon_items.append(
+                        WrapUpCanonItem(
+                            proposal_id=str(proposal.proposal_id),
+                            change_type=proposal.change_type.value,
+                            status=status,
+                            label=_canon_item_label(proposal.content, proposal.change_type.value),
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
+                logger.warning("Wrap-up canon tally failed (session=%s): %s", session_id, exc)
+        return accepted, rejected, pending, canon_items
+
+    async def _prep_step() -> tuple[list[str], Any]:
+        open_threads: list[str] = []
+        next_prep: Any = None
+        if story_id and universe_id:
+            try:
+                from monitor_agents.plot_hooks import PlotHookAgent
+
+                prep_agent = PlotHookAgent()
+                next_prep = await prep_agent.generate_session_prep(uuid.UUID(universe_id), uuid.UUID(story_id))
+                open_threads = list(next_prep.open_threads)
+            except ImportError:
+                logger.debug("PlotHookAgent unavailable for wrap-up (session=%s)", session_id)
+            except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
+                logger.warning("Wrap-up session prep failed (session=%s): %s", session_id, exc)
+        return open_threads, next_prep
+
+    async def _arc_recap_step() -> None:
+        # CF-12: auto-refresh the campaign-level arc recap on session wrap-up
+        # (best-effort — a failure here must not fail the wrap-up).
+        if story_id and universe_id:
+            try:
+                from monitor_agents.recap.agent import RecapAgent
+
+                await RecapAgent().generate_arc_recap(
+                    story_id=uuid.UUID(story_id),
+                    universe_id=uuid.UUID(universe_id),
+                )
+            except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
+                logger.warning("Wrap-up arc recap refresh failed (session=%s): %s", session_id, exc)
+
+    recap_text, (accepted, rejected, pending, canon_items), (open_threads, next_prep), _arc = await asyncio.gather(
+        _recap_step(), _canon_step(), _prep_step(), _arc_recap_step()
+    )
     if not recap_text or len(recap_text.strip()) < 20:
         recap_text = "The story is just beginning. Every legend starts with a first step."
-
-    # 3. Canon decisions for the capture story, grouped by status.
-    accepted = rejected = pending = 0
-    canon_items: list[WrapUpCanonItem] = []
-    if story_id and _WRAP_UP_READS_AVAILABLE:
-        try:
-            # reason: `resp` would need an explicit annotation because `_run_sync_read`'s `func` is typed as bare `callable` (not Callable), so mypy cannot infer the return at the call site
-            resp = await _run_sync_read(  # type: ignore
-                mongodb_list_proposed_changes,
-                ProposedChangeFilter(story_id=uuid.UUID(story_id), limit=1000),
-            )
-            for proposal in resp.proposed_changes:
-                status = proposal.status.value
-                if status == "accepted":
-                    accepted += 1
-                elif status == "rejected":
-                    rejected += 1
-                else:
-                    pending += 1
-                canon_items.append(
-                    WrapUpCanonItem(
-                        proposal_id=str(proposal.proposal_id),
-                        change_type=proposal.change_type.value,
-                        status=status,
-                        label=_canon_item_label(proposal.content, proposal.change_type.value),
-                    )
-                )
-        except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
-            logger.warning("Wrap-up canon tally failed (session=%s): %s", session_id, exc)
-
-    # 4. Open threads + next-session prep teaser.
-    open_threads: list[str] = []
-    next_prep: Any = None
-    if story_id and universe_id:
-        try:
-            from monitor_agents.plot_hooks import PlotHookAgent
-
-            prep_agent = PlotHookAgent()
-            next_prep = await prep_agent.generate_session_prep(uuid.UUID(universe_id), uuid.UUID(story_id))
-            open_threads = list(next_prep.open_threads)
-        except ImportError:
-            logger.debug("PlotHookAgent unavailable for wrap-up (session=%s)", session_id)
-        except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
-            logger.warning("Wrap-up session prep failed (session=%s): %s", session_id, exc)
 
     # 5. Persist the wrap-up artifacts onto the session doc (P1.4).
     now = _now()
@@ -915,19 +941,6 @@ async def _execute_wrap_up(
     session["wrapped_up_at"] = now
     session["updated_at"] = now
     _db_save_session(session)
-
-    # CF-12: auto-refresh the campaign-level arc recap on session wrap-up
-    # (best-effort — a failure here must not fail the wrap-up).
-    if story_id and universe_id:
-        try:
-            from monitor_agents.recap.agent import RecapAgent
-
-            await RecapAgent().generate_arc_recap(
-                story_id=uuid.UUID(story_id),
-                universe_id=uuid.UUID(universe_id),
-            )
-        except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in wrap_up_session)
-            logger.warning("Wrap-up arc recap refresh failed (session=%s): %s", session_id, exc)
 
     return WrapUpDigest(
         recap=recap_text,

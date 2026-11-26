@@ -509,14 +509,25 @@ Tracked in `docs/architecture/GAP_REMEDIATION_PLAN.md`. Summary:
 
 ## Latency
 
-Known: complex turns take multiple serial LLM calls (10s+ measured). **Accepted for now —
-target is < 40s per turn, which current performance meets.** No active work.
+Known: complex turns take multiple serial LLM calls (10s+ measured). **Target is
+< 40s per turn at p95** — the dedicated plan is
+`docs/architecture/LATENCY_OPTIMIZATION_PLAN.md`. The target is now enforced:
+every turn emits `SCENE_TURN_MS` and warns `TURN_OVER_TARGET` past
+`MONITOR_TURN_LATENCY_TARGET_S` (default 40), and
+`scripts/measure_turn_latency.py` measures p50/p95 live against the target.
+Implemented there: wrap-up steps parallelized (`asyncio.gather` in the
+wrap-up router), improvise-lookup role override (`MONITOR_GM_IMPROVISE_ROLE`)
+plus `GM_LOOKUP_LATENCY` logging past the 30s lookup budget, and an opt-in
+narrator skip for simple Q&A turns (`MONITOR_NARRATOR_SKIP_SIMPLE_TURNS`).
+Still unscheduled: classifier-based route matching, merging the narrator
+compat check into the refine call (see the plan, section 4).
 
 ## Deferred (formal)
 
 - Whole-repo mutation score (tooling incompatible with async stack; only the local diff check exists).
 - Autonomous PC (see gap 6; G-7 in `GAP_REMEDIATION_PLAN.md`).
-- Latency optimization (see above).
+- Remaining latency candidates (classifier route matching, narrator merge) — see
+  `docs/architecture/LATENCY_OPTIMIZATION_PLAN.md` section 4.
 
 ## Doc map for status
 

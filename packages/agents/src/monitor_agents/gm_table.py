@@ -702,9 +702,26 @@ class GmTableAgent(BaseAgent):
 
 # LIGHT-tier instance factory for on-demand improv (names, complications).
 def light_table_agent() -> GmTableAgent:
-    """A LIGHT-tier GmTableAgent for on-demand improv (names, complications)."""
+    """A GmTableAgent for on-demand improv (names, complications).
+
+    Defaults to the LIGHT tier, but the tier is overridable via
+    ``MONITOR_GM_IMPROVISE_ROLE`` (e.g. ``standard``) because the LIGHT
+    provider can be a small local model (llama3.2:1b on Ollama) that is
+    both slow (the Name lookup took 120s against the 30s protocol bar —
+    docs/testing/gm_table_test_preflight_2026-11-11.md) and unreliable at
+    structured output. See docs/architecture/LATENCY_OPTIMIZATION_PLAN.md L4.
+    """
+    import os
+
+    raw = os.environ.get("MONITOR_GM_IMPROVISE_ROLE", "").strip().lower()
+    tier = ModelRole.LIGHT
+    if raw:
+        try:
+            tier = ModelRole(raw)
+        except ValueError:
+            tier = ModelRole.LIGHT
     return GmTableAgent(
         agent_type="GmTableLightAgent",
         agent_id="gm-table-light",
-        tier=ModelRole.LIGHT,
+        tier=tier,
     )

@@ -70,7 +70,18 @@ class TestTier:
     def test_default_agent_is_standard(self):
         assert GmTableAgent()._default_model_role() == ModelRole.STANDARD
 
-    def test_light_factory_is_light(self):
+    def test_light_factory_is_light(self, monkeypatch):
+        monkeypatch.delenv("MONITOR_GM_IMPROVISE_ROLE", raising=False)
+        assert light_table_agent()._default_model_role() == ModelRole.LIGHT
+
+    def test_light_factory_honors_role_override(self, monkeypatch):
+        """L4: MONITOR_GM_IMPROVISE_ROLE moves improvise lookups off the slow
+        LIGHT provider (e.g. llama3.2:1b) without a code change."""
+        monkeypatch.setenv("MONITOR_GM_IMPROVISE_ROLE", "standard")
+        assert light_table_agent()._default_model_role() == ModelRole.STANDARD
+
+    def test_light_factory_invalid_role_falls_back_to_light(self, monkeypatch):
+        monkeypatch.setenv("MONITOR_GM_IMPROVISE_ROLE", "turbo")
         assert light_table_agent()._default_model_role() == ModelRole.LIGHT
 
 
