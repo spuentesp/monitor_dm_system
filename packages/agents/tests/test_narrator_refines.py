@@ -662,3 +662,120 @@ async def test_success_after_one_retry_clears_pending_provider_error() -> None:
     assert Narrator._normalize_compat("maybe") == "DIVERGES"
     assert Narrator._normalize_compat("") == "DIVERGES"
     assert Narrator._normalize_compat(None) == "DIVERGES"
+
+
+# ============================================================================
+# L5 — opt-in skip of the refine call on simple no-roll Q&A turns
+# (MONITOR_NARRATOR_SKIP_SIMPLE_TURNS=1; docs/architecture/LATENCY_OPTIMIZATION_PLAN.md)
+# ============================================================================
+
+
+def _qa_resolution(rtype: str = "oracle") -> dict:
+    return {
+        "scene_id": "scene-x",
+        "resolution_type": rtype,
+        "success_level": "success",
+        "proposals": [],
+    }
+
+
+def _make_skip_narrator() -> Narrator:
+    narrator = Narrator.__new__(Narrator)
+    narrator.agent_type = "Narrator"
+    narrator.agent_id = "narrator-1"
+    narrator._generate_narrative_text = AsyncMock(return_value="Should not run.")
+    narrator._generate_narrative_and_proposals = AsyncMock(return_value=("Should not run.", [], 1, [], None))
+    narrator._persist_turn = AsyncMock(return_value="turn-1")
+    narrator._tone_resolver = MagicMock()
+    narrator._tone_resolver.resolve_from_profile = AsyncMock(return_value="Dramatic.")
+    narrator._compat_check = MagicMock(
+        side_effect=AssertionError("compat_check should NOT be called for no-roll turns")
+    )
+    return narrator
+
+
+@pytest.mark.asyncio
+async def test_simple_qa_turn_skips_refine_when_flag_on(monkeypatch):
+    """oracle / rag_lookup / forced_narrative_clarification turns ship the GM
+    draft verbatim when MONITOR_NARRATOR_SKIP_SIMPLE_TURNS=1 — one less serial
+    LLM call on Q&A turns."""
+    monkeypatch.setenv("MONITOR_NARRATOR_SKIP_SIMPLE_TURNS", "1")
+    narrator = _make_skip_narrator()
+
+    verdict = _make_gm_verdict_with_draft("The barkeep says the cult meets at dawn.")
+    result = await narrator.narrate_turn(
+        scene_id=uuid4(),
+        user_input="what do people here whisper about?",
+        resolution=_qa_resolution("oracle"),
+        context={"entities": [], "memories": [], "turns": [], "source_profile": {}},
+        gm_verdict=verdict,
+    )
+
+    assert result["narrative_text"] == "The barkeep says the cult meets at dawn."
+    narrator._generate_narrative_text.assert_not_called()
+    narrator._generate_narrative_and_proposals.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_simple_qa_turn_refines_by_default(monkeypatch):
+    """Flag unset (the default) keeps the refine call — the skip is opt-in."""
+    monkeypatch.delenv("MONITOR_NARRATOR_SKIP_SIMPLE_TURNS", raising=False)
+    narrator = _make_skip_narrator()
+    narrator._generate_narrative_text = AsyncMock(return_value="Polished.")
+
+    verdict = _make_gm_verdict_with_draft("The barkeep says the cult meets at dawn.")
+    result = await narrator.narrate_turn(
+        scene_id=uuid4(),
+        user_input="what do people here whisper about?",
+        resolution=_qa_resolution("oracle"),
+        context={"entities": [], "memories": [], "turns": [], "source_profile": {}},
+        gm_verdict=verdict,
+    )
+
+    assert result["narrative_text"] == "Polished."
+    narrator._generate_narrative_text.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_skip_does_not_apply_to_non_qa_turns(monkeypatch):
+    """The flag only covers the Q&A resolution types — a plain no-roll
+    narrative turn still gets refined."""
+    monkeypatch.setenv("MONITOR_NARRATOR_SKIP_SIMPLE_TURNS", "1")
+    narrator = _make_skip_narrator()
+    narrator._generate_narrative_text = AsyncMock(return_value="Polished.")
+
+    verdict = _make_gm_verdict_with_draft("You look around the room.")
+    await narrator.narrate_turn(
+        scene_id=uuid4(),
+        user_input="look around",
+        resolution=_qa_resolution("trivial"),
+        context={"entities": [], "memories": [], "turns": [], "source_profile": {}},
+        gm_verdict=verdict,
+    )
+
+    narrator._generate_narrative_text.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_skip_does_not_apply_to_rolled_turns(monkeypatch):
+    """A rolled turn still runs the compat check + refine even with the flag
+    on — the skip is for no-roll Q&A only."""
+    monkeypatch.setenv("MONITOR_NARRATOR_SKIP_SIMPLE_TURNS", "1")
+    narrator = _make_skip_narrator()
+    narrator._generate_narrative_text = AsyncMock(return_value="Polished.")
+    narrator._compat_check = MagicMock()
+    compat_pred = MagicMock()
+    compat_pred.verdict = "COMPATIBLE"
+    narrator._compat_check.return_value = compat_pred
+
+    verdict = _make_gm_verdict_with_draft("You swing and hit.")
+    await narrator.narrate_turn(
+        scene_id=uuid4(),
+        user_input="attack",
+        resolution=_rolled_resolution("success"),
+        context={"entities": [], "memories": [], "turns": [], "source_profile": {}},
+        gm_verdict=verdict,
+    )
+
+    narrator._compat_check.assert_called_once()
+    narrator._generate_narrative_text.assert_called_once()

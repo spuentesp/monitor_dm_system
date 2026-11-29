@@ -224,3 +224,76 @@ def test_recap_still_generates_for_fresh_session(_msgs, _sessions, _save):
     assert body["recap"] == RECAP_TEXT
     assert "persisted" not in body
     MockRecap.return_value.generate_recap.assert_awaited_once()
+
+
+@patch("monitor_ui.routers.chat._db_save_session")
+@patch("monitor_ui.routers.chat._SESSIONS", new_callable=dict)
+@patch("monitor_ui.routers.chat._MESSAGES", new_callable=dict)
+def test_wrap_up_steps_run_concurrently(_msgs, _sessions, _save):
+    """L3: recap + prep teaser + canon tally + arc recap are independent, so
+    wrap-up gathers them instead of running them serially. If they were
+    serial, the in-flight counter would never exceed 1."""
+    import asyncio
+
+    sid = str(uuid4())
+    _sessions[sid] = _make_recording(sid, phase="scene_ended")
+    _msgs[sid] = []
+
+    in_flight = 0
+    max_in_flight = 0
+
+    async def _busy(result):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return result
+
+    async def _recap(*args, **kw):
+        return await _busy(RECAP_TEXT)
+
+    async def _arc(*args, **kw):
+        return await _busy(None)
+
+    async def _prep(*args, **kw):
+        return await _busy(PREP)
+
+    recap_cls, prep_cls, end_scene, changes = _patch_agents(_canon_list())
+    with recap_cls as MockRecap, prep_cls as MockPrep, end_scene, changes:
+        MockRecap.return_value.generate_recap = AsyncMock(side_effect=_recap)
+        MockRecap.return_value.generate_arc_recap = AsyncMock(side_effect=_arc)
+        MockPrep.return_value.generate_session_prep = AsyncMock(side_effect=_prep)
+
+        resp = client.post(f"{BASE}/{sid}/wrap-up")
+
+    assert resp.status_code == 200
+    assert max_in_flight >= 2, "wrap-up steps did not overlap — they ran serially"
+    body = resp.json()
+    assert body["recap"] == RECAP_TEXT
+    assert body["open_threads"] == ["The sealed door", "The missing key"]
+
+
+@patch("monitor_ui.routers.chat._db_save_session")
+@patch("monitor_ui.routers.chat._SESSIONS", new_callable=dict)
+@patch("monitor_ui.routers.chat._MESSAGES", new_callable=dict)
+def test_wrap_up_one_step_failing_does_not_fail_the_others(_msgs, _sessions, _save):
+    """Each gathered step keeps its own fallback: a recap failure still
+    returns 200 with the fallback text and the prep/canon results intact."""
+    sid = str(uuid4())
+    _sessions[sid] = _make_recording(sid, phase="scene_ended")
+    _msgs[sid] = []
+
+    recap_cls, prep_cls, end_scene, changes = _patch_agents(_canon_list())
+    with recap_cls as MockRecap, prep_cls as MockPrep, end_scene, changes:
+        MockRecap.return_value.generate_recap = AsyncMock(side_effect=RuntimeError("provider down"))
+        MockRecap.return_value.generate_arc_recap = AsyncMock(side_effect=RuntimeError("provider down"))
+        MockPrep.return_value.generate_session_prep = AsyncMock(return_value=PREP)
+
+        resp = client.post(f"{BASE}/{sid}/wrap-up")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["recap"] == "I couldn't gather the story threads right now."
+    assert body["accepted"] == 2
+    assert body["open_threads"] == ["The sealed door", "The missing key"]
