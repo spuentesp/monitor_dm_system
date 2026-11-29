@@ -18,6 +18,7 @@ Single-phase approach:
 from __future__ import annotations
 
 import json
+import os
 import re
 import typing
 from typing import Any
@@ -1083,6 +1084,20 @@ class Narrator(BaseAgent):
 
     _OUTCOME_ROLLED_TYPES = {"dice", "contested", "pending_roll"}
 
+    # Resolution types that are pure Q&A — the GM's draft already IS the
+    # answer, so a refinement pass adds voice but no new information (L5,
+    # docs/architecture/LATENCY_OPTIMIZATION_PLAN.md).
+    _SIMPLE_QA_TYPES = frozenset({"oracle", "rag_lookup", "forced_narrative_clarification"})
+
+    @classmethod
+    def _skip_simple_turn(cls, resolution: dict[str, Any] | None) -> bool:
+        """True when MONITOR_NARRATOR_SKIP_SIMPLE_TURNS=1 and this is a simple
+        no-roll Q&A turn whose GM draft can be used verbatim."""
+        if os.environ.get("MONITOR_NARRATOR_SKIP_SIMPLE_TURNS", "").strip() not in ("1", "true", "True", "yes"):
+            return False
+        rtype = (resolution or {}).get("resolution_type")
+        return rtype in cls._SIMPLE_QA_TYPES and rtype not in cls._OUTCOME_ROLLED_TYPES
+
     @staticmethod
     def _outcome_summary(resolution):  # type: ignore[no-untyped-def]
         """One-line factual summary of the resolution for the compat check."""
@@ -1158,6 +1173,12 @@ class Narrator(BaseAgent):
         # is the only signal -> just refine.
         rtype = (resolution or {}).get("resolution_type")
         a_roll_happened = rtype in self._OUTCOME_ROLLED_TYPES
+
+        # L5 (opt-in): simple Q&A turns skip the refine call entirely and
+        # ship the GM's draft verbatim — saves one 5-15s serial LLM call.
+        if not a_roll_happened and self._skip_simple_turn(resolution):
+            logger.info("narrator.skip_simple_turn type=%s; using gm_draft verbatim", rtype)
+            return draft_text, [], 1, [], None
 
         compat = "COMPATIBLE"  # default for non-rolled turns
         if a_roll_happened:

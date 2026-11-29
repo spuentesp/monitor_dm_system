@@ -161,10 +161,14 @@ about what it knows.**
 | Narrator refinement | 5-15s (one ChainOfThought call) |
 | Resolver shaping | negligible (~10ms) |
 | MongoDB writes | 0.5-2s |
-| **End-to-end turn** | **~15-60s** |
+| **End-to-end turn** | **~15-60s observed** |
 
 Pre-refactor median was ~14.8s; the new path is in the same order
-of magnitude with clearer error paths.
+of magnitude with clearer error paths. The 60s end of the range is the
+worst case seen on a cold or slow provider, not a guarantee — the enforced
+target is **< 40s per turn at p95** (`docs/STATUS.md`, Latency;
+`docs/architecture/LATENCY_OPTIMIZATION_PLAN.md`), measured per turn via
+`SCENE_TURN_MS` / `TURN_OVER_TARGET` in `loops/scene_loop.py`.
 
 ## Migration guide for downstream consumers
 
