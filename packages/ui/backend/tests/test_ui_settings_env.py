@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -54,3 +55,36 @@ def test_env_example_loads_as_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = UISettings(_env_file=REPO_ROOT / "env.example")
 
     assert settings.auth_cookie_secure is None
+
+
+def test_tests_never_read_a_local_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """SYS-6: a developer's .env (e.g. MONITOR_AUTH_DISABLED=true) must not leak into tests.
+
+    The repo-root conftest sets MONITOR_SKIP_DOTENV, so UISettings and the
+    data-layer Settings are defined without an env_file.
+    """
+    from monitor_data.config import Settings, dotenv_disabled
+
+    assert dotenv_disabled()
+    assert os.environ.get("LITELLM_MODE") == "PRODUCTION"  # litellm's own load_dotenv()
+    assert UISettings.model_config.get("env_file") is None
+    assert Settings.model_config.get("env_file") is None
+
+    (tmp_path / ".env").write_text("MONITOR_AUTH_DISABLED=true\nUI_PORT=9123\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MONITOR_AUTH_DISABLED", raising=False)
+    monkeypatch.delenv("UI_PORT", raising=False)
+    settings = UISettings()
+    assert settings.monitor_auth_disabled is False
+    assert settings.ui_port == 8000
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("1", True), ("true", True), ("YES", True), ("", False), ("0", False)],
+)
+def test_dotenv_disabled_flag(monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
+    from monitor_data.config import dotenv_disabled
+
+    monkeypatch.setenv("MONITOR_SKIP_DOTENV", value)
+    assert dotenv_disabled() is expected

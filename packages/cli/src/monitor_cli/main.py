@@ -23,12 +23,15 @@ the web UI at `/gm` (see docs/architecture/GM_ASSISTANT_MODE_PLAN.md). World
 authoring lives in the web UI at `/forge` (docs/architecture/FORGE_MODE_PLAN.md).
 """
 
+import os
+
 import typer
 from dotenv import load_dotenv
 from rich.console import Console
 
-# Load environment variables
-load_dotenv()
+# Load environment variables (MONITOR_SKIP_DOTENV=1 skips it, as the tests do)
+if os.getenv("MONITOR_SKIP_DOTENV", "").strip().lower() not in {"1", "true", "yes"}:
+    load_dotenv()
 
 app = typer.Typer(
     name="monitor",

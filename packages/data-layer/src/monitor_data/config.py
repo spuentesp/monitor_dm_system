@@ -20,10 +20,20 @@ Usage:
     )
 """
 
+import os
 from functools import lru_cache
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def dotenv_disabled() -> bool:
+    """True when MONITOR_SKIP_DOTENV is set: no .env / .env.tokens file is read.
+
+    The repo-root conftest sets it so a developer's local .env (for example
+    MONITOR_AUTH_DISABLED=true) cannot leak into unit tests.
+    """
+    return os.getenv("MONITOR_SKIP_DOTENV", "").strip().lower() in {"1", "true", "yes"}
 
 
 class Settings(BaseSettings):
@@ -42,7 +52,7 @@ class Settings(BaseSettings):
         # later file's values override the earlier. Tests set their own
         # values via conftest.setdefault() and never need .env.test loaded
         # implicitly.
-        env_file=".env",
+        env_file=None if dotenv_disabled() else ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",  # Unknown env vars are silently ignored
