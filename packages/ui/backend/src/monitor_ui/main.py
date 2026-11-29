@@ -65,6 +65,10 @@ from monitor_ui.routers import (
 
 def _load_tokens_env() -> None:
     """Load .env.tokens if present (API keys stored separately for security)."""
+    from monitor_data.config import dotenv_disabled
+
+    if dotenv_disabled():
+        return
     # main.py is at packages/ui/backend/src/monitor_ui/main.py — go up 5 levels to repo root
     tokens_file = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "..", ".env.tokens")
     if os.path.exists(tokens_file):

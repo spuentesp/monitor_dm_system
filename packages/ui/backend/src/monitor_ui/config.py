@@ -9,10 +9,12 @@ from functools import lru_cache
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from monitor_data.config import dotenv_disabled
+
 
 class UISettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=None if dotenv_disabled() else ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

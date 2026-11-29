@@ -32,6 +32,13 @@ _INTEGRATION_MODE = bool(os.getenv("RUN_INTEGRATION") or os.getenv("RUN_E2E"))
 #    import monitor_data and materialize the Settings singleton)
 # ---------------------------------------------------------------------------
 _HERMETIC_ENV = {
+    # Never read the developer's .env / .env.tokens: values this dict doesn't
+    # pin (MONITOR_AUTH_DISABLED, STORAGE_BACKEND, extra API keys...) would
+    # otherwise leak in through pydantic-settings and load_dotenv().
+    "MONITOR_SKIP_DOTENV": "1",
+    # litellm calls load_dotenv() on import unless it runs in PRODUCTION mode
+    # (that load is the only thing LITELLM_MODE changes).
+    "LITELLM_MODE": "PRODUCTION",
     # LLM providers — fake keys so no client can authenticate anywhere, and
     # unroutable base URLs so even socket-block escapes (e.g. litellm's aiodns
     # path) can't reach a real provider
