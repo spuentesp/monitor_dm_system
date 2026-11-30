@@ -21,7 +21,7 @@ Welcome to the MONITOR Agent Documentation. This structure is designed to be hig
 - [MCP Transport](./2_architecture/mcp_transport.md): How agents communicate with data.
 
 ### Current architecture deep-dives (authoritative)
-- [Project Status](./STATUS.md): **Canonical what-is-done / what-is-not**, verified against code (2026-07-23).
+- [Project Status](./STATUS.md): **Canonical what-is-done / what-is-not**, verified against code (features 2026-11-09, quality gates 2026-11-30).
 - [Gap Remediation Plan](./architecture/GAP_REMEDIATION_PLAN.md): Plan addressing every verified open gap (G-1 to G-9).
 - [GM Assistant Mode Plan](./architecture/GM_ASSISTANT_MODE_PLAN.md): Full implementation plan for the Co-Pilot mode (supersedes G-5).
 - [Forge Mode Plan](./architecture/FORGE_MODE_PLAN.md): Full implementation plan for the World Design / authoring mode.

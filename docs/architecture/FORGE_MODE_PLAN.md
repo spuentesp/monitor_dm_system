@@ -1,6 +1,8 @@
 # Forge Mode Plan
 
-> **Status:** proposed (2026-07-23). Every inventory claim below was verified by
+> **Status:** in progress — 12 of 14 tracks done (re-verified against code 2026-11-30);
+> open: F2-4 (partial — per-job warnings not rendered), F3-1 (merge preview/dry-run +
+> lineage display). Originally proposed 2026-07-23. Every inventory claim below was verified by
 > direct code inspection on 2026-07-23 (page-by-page reads plus frontend↔backend
 > call-site greps); re-verify before implementing each item. Builds on
 > [PLAY_AND_FORGE_DIRECTION.md](PLAY_AND_FORGE_DIRECTION.md) §4 (Forge/Play split —
@@ -531,7 +533,7 @@ an uncovered path. Use-case IDs: M-16, M-19, M-21, M-22.
 
 ### F2-3 · Canon-review triage — effort S–M — deps: F1-4; optional dep: G-9 Phase 2
 
-- [x] **Track F2-3** — filters + bulk ergonomics; needs_review badge if G-9 lands. (DONE 2026-07-24; needs_review badge deferred with G-9 Phase 2)
+- [x] **Track F2-3** — filters + bulk ergonomics; needs_review badge if G-9 lands. (DONE 2026-07-24; the needs_review badge followed once G-9 Phase 2 shipped 2026-11-07 — `ReviewWorkbench.tsx`, `ReviewFilterBar.tsx`, `CanonReviewPanel.tsx`)
 
 **Goal:** review queues are triageable at volume.
 
@@ -554,7 +556,7 @@ an uncovered path. Use-case IDs: M-16, M-19, M-21, M-22.
 
 ### F2-4 · Ingestion job visibility — effort S — deps: F1-2, F1-4
 
-- [ ] **Track F2-4** — warnings visible per job; deep links to review and pack.
+- [ ] **Track F2-4** — warnings visible per job; deep links to review and pack. (Partial, verified 2026-11-30: (b) job→review and job→pack deep links are in `IngestionJobsList.tsx`; (c) `PipelineHealthChip` is on the Forge dashboard; **(a) `IngestionJob.warnings` is still not rendered per job**)
 
 **Goal:** an operator always knows what the pipeline did and where its output
 went.
@@ -620,7 +622,7 @@ missing. Use-case IDs: M-32, M-33.
 
 ### F3-3 · Multiverse management — effort M — deps: F1-1
 
-- [ ] **Track F3-3** — multiverse edit/delete + universe metadata edit in the UI.
+- [x] **Track F3-3** — multiverse edit/delete + universe metadata edit in the UI. (Found done on re-verification 2026-11-30: `components/worlds/UniverseTree.tsx` — `updateMultiverse`/`deleteMultiverse`/`updateUniverse` and `is_template` surfacing; the checkbox had not been ticked)
 
 - **(a)** Multiverse edit/delete UI in `/forge/worlds` hierarchy tab —
   endpoints exist (`universes.py:186,201`); delete needs a confirm dialog

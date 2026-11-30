@@ -30,20 +30,25 @@ MONITOR's development is guided by 12 core Epics (EPIC 0–11).
 |------|-----------|----------|
 | **EPIC 0** — Data Layer Access | `DL-1` to `DL-26` | Implemented |
 | **EPIC 1** — World & Multiverse | `M-1` to `M-8`, `M-23` to `M-25`, `M-30` | Implemented (universe forking and pack operations live-verified) |
-| **EPIC 2** — Knowledge Ingestion | `I-1` to `I-17`, `M-32` to `M-35` | Mostly implemented — ingestion hardening shipped; residual extraction issues open (STATUS.md gap 8) |
-| **EPIC 3** — Character & Identity | `M-12` to `M-22`, `M-31` | Partially — creation parsing and personas shipped; portable character templates missing (STATUS.md gap 6) |
-| **EPIC 4** — Autonomous GM | `P-1` to `P-21` (minus `P-4`, catalogued under EPIC 5) | Partially — core play loop shipped and live-verified; autonomous PC (PC-Agent) has no implementation and is formally deferred (STATUS.md gap 7); gaps 1–4 open |
+| **EPIC 2** — Knowledge Ingestion | `I-1` to `I-17`, `M-32` to `M-35` | Mostly implemented — ingestion hardening and residuals (a)–(e) shipped (STATUS.md gap 7); exhaustive book decomposition (I-17) shipped, off by default behind `MONITOR_BOOK_DECOMPOSITION` |
+| **EPIC 3** — Character & Identity | `M-12` to `M-22`, `M-31` | Implemented — creation parsing, personas and portable character templates (phases 1–3, 2026-11-07; STATUS.md gap 5) shipped |
+| **EPIC 4** — Autonomous GM | `P-1` to `P-21` (minus `P-4`, catalogued under EPIC 5) | Mostly implemented — core play loop shipped; Session Zero length, module-intro openings and narrative default (STATUS.md gaps 1–3) shipped 2026-07-23; rewind/undo shipped 2026-11-25. Autonomous PC (PC-Agent) has no implementation and is formally deferred (STATUS.md gap 6). Last live UI pass (2026-06-13) predates auth and the UX release; turn latency vs the 40s p95 target is unmeasured |
 | **EPIC 5** — Rules & Randomization | `P-4`, `RS-1` to `RS-8` | Implemented (server-authoritative dice experience live-verified 2026-07-23) |
 | **EPIC 6** — Session & Timeline | `M-9` to `M-11`, `M-26` to `M-30`, `Q-1` to `Q-11` | Implemented |
-| **EPIC 7** — Human GM Assistant | `CF-1` to `CF-9` | CF-1…CF-9 implemented (CF-9 combat tracker added 2026-11-10) on the web `/gm` surface (117 targeted tests green, live pass 11/11 2026-11-06); field validation pending (G11 table test); new gaps planned in `docs/architecture/gm-assistant-gap-plans/` |
+| **EPIC 7** — Human GM Assistant | `CF-1` to `CF-15` | CF-1…CF-15 implemented at code level on the web `/gm` surface (gap-plan wave G01–G10 shipped 2026-11-11/13; live pass 11/11 2026-11-06); **field validation pending — the G11 human table test has never run**; CF-10 audio live pass open |
 | **EPIC 8** — Planning & Meta-Narrative | `ST-1` to `ST-7` | Partially — story-state threading and plot hooks shipped; no full ST-coverage sweep in STATUS.md |
-| **EPIC 9** — Documentation | `DOC-1` | Defined |
+| **EPIC 9** — Documentation | `DOC-1` | Implemented (DOC-1 spec/doc drift cleanup, 2026-11-11) |
 | **EPIC 10** — Multiverse Packs | `MP-1` to `MP-9` | Implemented (batch Merge/Export/Clone/Slice and universe forking shipped) |
 | **EPIC 11** — System | `SYS-1` to `SYS-12` | Implemented |
 
+> Note: the per-use-case `status:` fields in `docs/use-cases/**/*.yml` were reconciled
+> for EPIC 7 (CF) only. Elsewhere many still read `in-progress` for shipped features
+> (e.g. all of MP-1…MP-9), so do not compute completion from them — this table and
+> [STATUS.md](../STATUS.md) are authoritative.
+
 > Note: the `P-21` ID was reused — it now covers Downtime & Progression, which shipped
 > (downtime trigger, level-up endpoints, `progression_loop.py`). The original autonomous
-> PC use case has no implementation and is formally deferred (STATUS.md gap 7).
+> PC use case has no implementation and is formally deferred (STATUS.md gap 6).
 
 ## See Also
 - [Vision & Modes](./vision_and_modes.md)
