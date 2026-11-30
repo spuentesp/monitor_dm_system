@@ -6,7 +6,7 @@ layer: 0
 
 # MONITOR — Project Status
 
-> **Quality gates re-run 2026-11-30** at `7826b6c` (after PR #160). Feature sections were
+> **Quality gates re-run 2026-11-30** at `72438e1` (after PR #160). Feature sections were
 > **verified 2026-11-09** against code at `216101c` (PR #138 merged); older entries keep
 > their inline verification dates (e.g. 2026-07-23). Verified by direct code inspection
 > (not inferred from docs or diffs).

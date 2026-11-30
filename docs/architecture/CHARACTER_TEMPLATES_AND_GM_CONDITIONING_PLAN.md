@@ -24,7 +24,8 @@ Question 1.
 | Vampire: The Masquerade V20 | `7c737c26-7b84-4704-9ff6-4fc19492eac4` | 588 | 9/9, 0 errors | 1 opening, 6 session_zero, 2 active_play |
 | Death in Space | `6f0d9ef2-ee5e-4e52-a1bf-e10c29f8b495` (freshly seeded) | minimal by design | 9/9, 0 errors | 1 opening, 6 session_zero, 2 active_play |
 
-Full transcripts: `docs/testing/live_gm_vs_player/*.{json,md}`.
+Full transcripts: `docs/testing/live_gm_vs_player/*.{json,md}` (gitignored — kept
+locally by whoever ran the test, not in the repo).
 
 **The session_zero:active_play split was identical across three unrelated
 systems.** That's not noise — it's a systemic property of the current flow,
