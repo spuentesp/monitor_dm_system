@@ -16,11 +16,27 @@ from pathlib import Path
 import structlog
 from dotenv import load_dotenv
 
-# Load .env / .env.tokens if present, so API keys reach os.environ when this
-# module is imported via `uv run scripts/vtm_*.py`.
-for _env in (Path(__file__).resolve().parent.parent / ".env", Path(__file__).resolve().parent.parent / ".env.tokens"):
-    if _env.exists():
-        load_dotenv(_env, override=False)
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_repo_dotenv() -> None:
+    """Load .env / .env.tokens into os.environ, unless MONITOR_SKIP_DOTENV is set.
+
+    Called at import so API keys reach os.environ for `uv run scripts/vtm_*.py`.
+    The hermetic test run sets MONITOR_SKIP_DOTENV: unit tests import this
+    module, and loading a developer's .env there leaked values such as
+    MONITOR_AUTH_DISABLED=true into every pytest worker (SYS-6).
+    """
+    # Inline flag check (same rule as monitor_data.config.dotenv_disabled): importing
+    # monitor_data here would build its Settings singleton before .env.tokens loads.
+    if os.getenv("MONITOR_SKIP_DOTENV", "").strip().lower() in {"1", "true", "yes"}:
+        return
+    for env_file in (_REPO_ROOT / ".env", _REPO_ROOT / ".env.tokens"):
+        if env_file.exists():
+            load_dotenv(env_file, override=False)
+
+
+load_repo_dotenv()
 
 try:
     import litellm
