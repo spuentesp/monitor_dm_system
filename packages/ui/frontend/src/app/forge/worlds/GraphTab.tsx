@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Node, type Edge } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronLeft, ChevronRight, Filter, Globe2, Layers, Link2, Loader2, MapPin, Network, RefreshCw, Search, Shield, Sparkles, User, WifiOff, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Filter, Plus, Globe2, Layers, Link2, Loader2, MapPin, Network, RefreshCw, Search, Shield, Sparkles, User, WifiOff, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 import { cn } from "@/lib/utils";
@@ -45,6 +46,9 @@ export function GraphTab() {
     queryKey: ["universes", filterMvId],
     queryFn: () => universesApi.listUniverses(filterMvId ?? undefined),
   });
+
+  // Where "Add entities" opens: the filtered universe, else the only one.
+  const addTargetUniverseId = filterUnivId ?? (allUniverses.length === 1 ? allUniverses[0].id : null);
 
   // ── Build the filter object ───────────────────────────────
   const graphFilter: WorldGraphFilter | undefined = useMemo(() => {
@@ -129,6 +133,17 @@ export function GraphTab() {
         )}
 
         <div className="flex-1" />
+
+        {allUniverses.length > 0 && (
+          <Link
+            href={addTargetUniverseId ? `/explorer?universe=${addTargetUniverseId}` : "/explorer"}
+            className="flex items-center gap-1.5 text-xs py-1.5 px-3 rounded-lg border border-cyan-500/25 text-cyan-300 hover:bg-cyan-500/10 transition-all"
+            title="Open the explorer to add characters, places and other entities"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add entities
+          </Link>
+        )}
 
         <button
           onClick={() => setFiltersOpen((v) => !v)}

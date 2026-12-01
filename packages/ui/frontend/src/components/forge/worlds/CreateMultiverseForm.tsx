@@ -41,7 +41,7 @@ export function CreateMultiverseForm({
       className="glass-dark rounded-xl border border-purple-500/20 p-4 space-y-3"
     >
       <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-purple-300">New Multiverse</p>
+        <p className="text-xs font-semibold text-purple-300">New setting</p>
         <button onClick={onClose} aria-label="Close" className="text-slate-600 hover:text-slate-300">
           <X className="w-3.5 h-3.5" />
         </button>
