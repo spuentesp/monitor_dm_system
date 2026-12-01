@@ -314,6 +314,23 @@ def stage_create_resources(ctx: SmokeContext, state: SmokeState, report: Report)
     if not res.get("universe_id"):
         report.check("A's universe available for later steps", False, "universe create failed")
         return
+    # A world entity: the Entities tab listed other users' entities until the
+    # 2026-12-01 usability test, and nothing here created one to look for.
+    entity_name = f"A innkeeper {state.suffix}"
+    response = a.post(
+        "/api/entities/entities",
+        json={
+            "universe_id": res["universe_id"],
+            "name": entity_name,
+            "entity_type": "character",
+            "description": "live tenancy smoke",
+        },
+        headers=csrf,
+    )
+    if report.check("A creates a world entity", response.status_code == 201, _brief(response)):
+        res["entity_id"] = str(response.json()["id"])
+        res["entity_name"] = entity_name
+
     chat_title = f"A chat {state.suffix}"
     response = a.post(
         "/api/chat",
@@ -414,6 +431,15 @@ def stage_cross_tenant(ctx: SmokeContext, state: SmokeState, report: Report) -> 
         ("GM note read", "GET", f"/api/gm/notes/{uid}", {}),
         ("GM note update", "PUT", f"/api/gm/notes/{uid}", {"json": {"content": "hijack"}}),
     ]
+    nid = res.get("entity_id", "")
+    probes += [
+        ("entity (npc) read", "GET", f"/api/entities/npcs/{nid}", {}),
+        ("entity (npc) profile read", "GET", f"/api/entities/npcs/{nid}/profile", {}),
+        ("entity (npc) profile write", "PUT", f"/api/entities/npcs/{nid}/profile", {"json": {}}),
+        ("entities in A's universe", "GET", f"/api/entities/npcs?universe_id={uid}", {}),
+        ("universe graph", "GET", f"/api/graph/universes/{uid}/graph", {}),
+        ("entity ego graph", "GET", f"/api/graph/universes/{uid}/graph/entity/{nid}", {}),
+    ]
     rejected: list[str] = []
     for label, method, path, kwargs in probes:
         response = b.request(method, path, headers=csrf_headers(b), **kwargs)
@@ -432,6 +458,7 @@ def stage_cross_tenant(ctx: SmokeContext, state: SmokeState, report: Report) -> 
         ("universes", "/api/universes/universes", uid),
         ("chat sessions", "/api/chat", sid),
         ("characters", "/api/entities/characters", cid),
+        ("entities (Entities tab)", "/api/entities/npcs?limit=100", nid),
     ):
         response = b.get(path, headers=csrf_headers(b))
         if response.status_code != 200:
