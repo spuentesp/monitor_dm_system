@@ -3,7 +3,7 @@ title: "Browse and Import from the Marketplace"
 category: "packs"
 epic: 10
 priority: "medium"
-status: "in-progress"  # code + hermetic tests done 2026-12-01; live Neo4j run pending
+status: "done"  # live-verified 2026-12-01 on a local Docker stack (auth on); not yet on Fly
 
 summary: |
   A signed-in user browses published listings (filter by kind, search, tags)

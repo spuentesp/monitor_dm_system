@@ -138,9 +138,22 @@ Users publish worlds, standalone characters and character templates as frozen,
 sanitized listings; other signed-in users browse `/marketplace` and import their
 own copy. World imports become a new world committed by CanonKeeper. Content
 backed by ingested documents needs the publisher's attestation. Plan and status:
-[`MARKETPLACE_PLAN.md`](architecture/MARKETPLACE_PLAN.md). Code and hermetic tests
-are done; **not yet run against a live Neo4j**. The old `/api/ingest/packs/public`
-gallery was retired.
+[`MARKETPLACE_PLAN.md`](architecture/MARKETPLACE_PLAN.md). The old
+`/api/ingest/packs/public` gallery was retired.
+
+Live-verified 2026-12-01 against a local Docker stack with auth enabled (not yet
+on Fly):
+
+- `scripts/live_tenancy_smoke.py`, all stages: 55/55 checks pass, including the
+  14 marketplace checks (character publish, import, unlist, relist, admin remove).
+- A world round trip on real Neo4j: user A built a world (two same-named
+  instances of one archetype, relationships, canon- and proposed-level facts and
+  axioms), published it, and user B imported it. The copy matched the source
+  graph exactly. A retconned entity, a player-knowledge fact and a scene-backed
+  fact existed in the source and were left out. The listing contained no
+  internal ids.
+- Browser: login and "Import a copy" through the production Next.js build
+  (201, no 403), which confirms the CSRF header fix.
 
 Also fixed the same day: the frontend sent the CSRF header only on a few auth
 calls, so every other browser write would have been refused (403) on an
