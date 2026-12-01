@@ -1102,9 +1102,12 @@ class CreateKGRequest(BaseModel):
 
 @router.get("/kgs")
 # reason: legacy knowledge-graph listing route returns dynamically shaped dictionaries
-async def list_kgs() -> list[dict]:  # type: ignore[type-arg]
+async def list_kgs(principal: Principal = Depends(get_current_user)) -> list[dict]:  # type: ignore[type-arg]
     try:
-        result = mongodb_list_knowledge_packs(KnowledgePackFilter(tag=None, limit=30))
+        # Owner-scoped like /packs: this legacy listing returned every user's packs.
+        result = mongodb_list_knowledge_packs(
+            KnowledgePackFilter(tag=None, limit=30, owner_id=_owner_of(principal))
+        )
     except Exception:  # noqa: BLE001  # reason: falls back to `[]` on failure (in list_kgs)
         return []
     return [_pack_to_dict(pack) for pack in result.packs]

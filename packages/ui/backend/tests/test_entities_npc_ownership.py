@@ -217,3 +217,209 @@ class TestSharedGameSystems:
         assert c.put(f"/api/entities/systems/{sid}", json={"name": "x"}, headers=_csrf(c)).status_code == 403
         assert c.delete(f"/api/entities/systems/{sid}", headers=_csrf(c)).status_code == 403
         assert c.post("/api/entities/systems", json={"name": "x"}, headers=_csrf(c)).status_code == 403
+
+
+class TestForeignWritesInJsonBodies:
+    """The path/query guard cannot see a JSON body, so a POST naming someone
+    else's universe_id used to pass it: Theo could create entities in Maya's
+    world. Each body shape below carries a foreign id and must 404 before any
+    write reaches the data layer."""
+
+    @pytest.fixture
+    def writes(self, monkeypatch):
+        import monitor_data.tools.neo4j_tools.entities as ent_tools
+
+        calls: list[tuple[str, Any]] = []
+
+        def record(name):
+            def fn(*a, **k):
+                calls.append((name, a or k))
+                payload = {"id": str(uuid4()), "created": [], "deleted": [], "updated": []}
+                return type("Stub", (dict,), {"model_dump": lambda self, **kw: dict(self), "__getattr__": dict.get})(
+                    payload
+                )
+
+            return fn
+
+        for name in (
+            "neo4j_create_entity",
+            "neo4j_batch_create_entities",
+            "neo4j_batch_update_entities",
+            "neo4j_batch_delete_entities",
+            "neo4j_create_relationship",
+        ):
+            monkeypatch.setattr(ent_tools, name, record(name), raising=False)
+        return calls
+
+    def test_single_create_in_a_foreign_universe(self, two_worlds, writes):
+        c, _, w = two_worlds
+        r = c.post(
+            "/api/entities/entities",
+            json={"universe_id": w["theirs"], "name": "Intruder", "entity_type": "character"},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404 and r.json() == {"detail": "Not found"}
+        assert writes == []
+
+    def test_single_create_in_own_universe_still_works(self, two_worlds, writes):
+        c, _, w = two_worlds
+        r = c.post(
+            "/api/entities/entities",
+            json={"universe_id": w["mine"], "name": "Fine", "entity_type": "character"},
+            headers=_csrf(c),
+        )
+        assert r.status_code != 404, r.text
+
+    def test_batch_create_with_a_foreign_universe_nested_in_the_list(self, two_worlds, writes):
+        c, _, w = two_worlds
+        mine = {"universe_id": w["mine"], "name": "A", "entity_type": "character"}
+        theirs = {"universe_id": w["theirs"], "name": "B", "entity_type": "character"}
+        r = c.post(
+            "/api/entities/entities/batch",
+            json={"universe_id": w["mine"], "entities": [mine, theirs]},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404
+        assert writes == []  # all-or-nothing: the own item was not written either
+
+    def test_batch_update_and_delete_of_foreign_entities(self, two_worlds, writes):
+        c, _, w = two_worlds
+        r = c.patch(
+            "/api/entities/entities/batch",
+            json={"updates": [{"entity_id": w["own"], "update": {}}, {"entity_id": w["secret"], "update": {}}]},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404
+        r = c.request(
+            "DELETE",
+            "/api/entities/entities/batch",
+            json={"entity_ids": [w["own"], w["secret"]], "force": True},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404
+        assert writes == []
+
+    def test_edge_to_a_foreign_entity(self, two_worlds, writes):
+        c, _, w = two_worlds
+        r = c.post(
+            "/api/entities/entities/edges",
+            json={"from_id": w["own"], "to_id": w["secret"], "rel_type": "KNOWS"},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404
+        assert writes == []
+
+
+def test_collect_body_ids_applies_each_key_at_its_own_depth():
+    """World, pack and proposal ids count anywhere; entity/character/conversation
+    ids only at the top level (deeper ones can be free-form, e.g. ad-hoc combatants)."""
+    from monitor_ui.ownership import _collect_body_ids
+
+    a, b, c, d = (str(uuid4()) for _ in range(4))
+    body = {
+        "universe_id": a,
+        "entity_ids": [c, None, 7, ""],
+        "character_id": d,
+        "entities": [{"universe_id": b, "entity_id": "ad-hoc-goblin", "character_id": "npc-1"}],
+        "actions": [{"proposal_id": c}],
+        "note": "universe_id",
+    }
+    assert _collect_body_ids(body) == {
+        "universe_id": {a, b},
+        "entity_ids": {c},
+        "character_id": {d},
+        "proposal_id": {c},
+    }
+    assert _collect_body_ids("not a dict") == {} and _collect_body_ids(None) == {}
+
+
+class TestBodyKeysAreWiredToTheirResolvers:
+    """Wiring: each body key reaches its ownership resolver, and a refusal is the
+    generic 404 before the handler runs (the resolvers themselves are tested in
+    their own modules)."""
+
+    @pytest.fixture
+    def refused(self, env, monkeypatch):
+        import monitor_ui.ownership as own
+
+        c, db, neo = env
+        _signup(c, "maya")
+        seen: list[tuple[str, str]] = []
+
+        def make(name):
+            async def deny(db_, principal, value):
+                seen.append((name, str(value)))
+                raise own.HTTPException(status_code=404, detail="Not found")
+
+            return deny
+
+        for name in ("require_pack_owner", "require_proposal_owner", "require_playable_character", "require_conversation_owner"):
+            monkeypatch.setattr(own, name, make(name))
+        return c, seen
+
+    def test_proposal_ids_inside_a_batch(self, refused):
+        c, seen = refused
+        pid = str(uuid4())
+        r = c.post(
+            "/api/ingest/proposals/batch",
+            json={"actions": [{"proposal_id": pid, "action": "accept"}]},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 404 and seen == [("require_proposal_owner", pid)]
+
+    def test_pack_id_when_generating_an_entity(self, refused):
+        c, seen = refused
+        pack = str(uuid4())
+        r = c.post("/api/entities/generate", json={"pack_id": pack, "kind": "npc"}, headers=_csrf(c))
+        assert r.status_code == 404 and seen == [("require_pack_owner", pack)]
+
+    def test_character_and_conversation_ids_for_images(self, refused):
+        c, seen = refused
+        cid = str(uuid4())
+        assert c.post("/api/image/portrait", json={"character_id": cid}, headers=_csrf(c)).status_code == 404
+        assert seen[-1] == ("require_playable_character", cid)
+        conv = str(uuid4())
+        r = c.post("/api/image/scene", json={"conversation_id": conv}, headers=_csrf(c))
+        assert r.status_code == 404 and seen[-1] == ("require_conversation_owner", conv)
+
+
+class TestOperatorAndListSurfaces:
+    def test_change_log_is_operator_only(self, env):
+        """Entries carry no owner or universe, so a per-user view cannot be
+        filtered before pagination; every signed-in user used to read all
+        users' canon history."""
+        c, _, _ = env
+        _signup(c, "maya")
+        assert c.get("/api/change-log").status_code == 403
+
+    def test_legacy_kgs_listing_is_owner_scoped(self, env, monkeypatch):
+        import monitor_ui.routers.pack_library as pl
+
+        c, _, _ = env
+        user = _signup(c, "maya")
+        seen: list[Any] = []
+
+        def fake_list(flt):
+            seen.append(flt)
+            return type("R", (), {"packs": []})()
+
+        monkeypatch.setattr(pl, "mongodb_list_knowledge_packs", fake_list)
+        assert c.get("/api/ingest/kgs").status_code == 200
+        assert [f.owner_id for f in seen] == [user["id"]]  # never an unscoped listing
+
+    def test_merging_packs_requires_owning_each_one(self, env, monkeypatch):
+        import monitor_ui.ownership as own
+
+        c, _, _ = env
+        _signup(c, "maya")
+        seen: list[str] = []
+
+        async def deny(db_, principal, pack_id):
+            seen.append(str(pack_id))
+            raise own.HTTPException(status_code=404, detail="Not found")
+
+        monkeypatch.setattr(own, "require_pack_owner", deny)
+        a, b = str(uuid4()), str(uuid4())
+        r = c.post("/api/ingest/packs/merge", json={"pack_ids": [a, b]}, headers=_csrf(c))
+        assert r.status_code == 404
+        assert len(seen) == 1 and seen[0] in {a, b}  # stops at the first foreign pack

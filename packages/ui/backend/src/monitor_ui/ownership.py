@@ -706,6 +706,86 @@ _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
 }
 
 
+# JSON-body keys that name an ownable resource, and how each is checked. The
+# path/query guard cannot see a body, so before this a POST naming someone
+# else's ``universe_id`` in its JSON passed the guard (usability test
+# 2026-12-01: any user could create entities in another user's universe, read
+# another user's character through the portrait route, and accept or reject
+# another user's proposals). Each key is checked only where its meaning is
+# unambiguous: world/pack/proposal ids at any depth (``{"entities": [{
+# "universe_id": ...}]}``, ``{"actions": [{"proposal_id": ...}]}``); entity,
+# character and conversation ids only at the top level, because deeper ones
+# can be free-form (an ad-hoc combatant is not a graph entity).
+_BODY_ANY_DEPTH_KEYS = ("universe_id", "multiverse_id", "pack_id", "proposal_id")
+_BODY_TOP_LEVEL_KEYS = (
+    "entity_id",
+    "entity_ids",
+    "from_id",
+    "to_id",
+    "character_id",
+    "conversation_id",
+    "pack_ids",
+)
+_BODY_MAX_DEPTH = 5
+_BODY_MAX_IDS = 500
+
+
+def _collect_body_ids(body: Any) -> dict[str, set[str]]:
+    """Every string id found under the watched keys, where each key is watched."""
+    found: dict[str, set[str]] = {}
+    count = 0
+
+    def add(key: str, value: Any) -> None:
+        nonlocal count
+        for v in value if isinstance(value, list) else [value]:
+            if isinstance(v, str) and v and count < _BODY_MAX_IDS:
+                found.setdefault(key, set()).add(v)
+                count += 1
+
+    def walk(node: Any, depth: int) -> None:
+        if depth > _BODY_MAX_DEPTH:
+            return
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in _BODY_ANY_DEPTH_KEYS or (depth == 0 and key in _BODY_TOP_LEVEL_KEYS):
+                    add(key, value)
+                else:
+                    walk(value, depth + 1)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, depth + 1)
+
+    walk(body, 0)
+    return found
+
+
+async def _guard_body_ids(request: Request, db: PostgresClient, principal: Principal) -> None:
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return
+    if "json" not in request.headers.get("content-type", "").lower():
+        return
+    try:
+        body = await request.json()  # cached by Starlette; the handler re-reads it
+    except Exception:  # noqa: BLE001  # reason: a malformed body is the handler's 422 to report, not the guard's
+        return
+    found = _collect_body_ids(body)
+    for universe_id in sorted(found.get("universe_id", ())):
+        await require_universe_owner(db, principal, _uuid_or_404(universe_id))
+    for multiverse_id in sorted(found.get("multiverse_id", ())):
+        await require_multiverse_owner(db, principal, _uuid_or_404(multiverse_id))
+    for pack_id in sorted(found.get("pack_id", set()) | found.get("pack_ids", set())):
+        await require_pack_owner(db, principal, _uuid_or_404(pack_id))
+    for proposal_id in sorted(found.get("proposal_id", ())):
+        await require_proposal_owner(db, principal, _uuid_or_404(proposal_id))
+    entity_ids = {v for key in ("entity_id", "entity_ids", "from_id", "to_id") for v in found.get(key, ())}
+    if entity_ids:
+        await require_entities_owner(db, principal, entity_ids)
+    for character_id in sorted(found.get("character_id", ())):
+        await require_playable_character(db, principal, character_id)
+    for conversation_id in sorted(found.get("conversation_id", ())):
+        await require_conversation_owner(db, principal, conversation_id)
+
+
 async def resource_route_guard(
     request: Request,
     principal: Principal = Depends(get_current_user),
@@ -713,7 +793,8 @@ async def resource_route_guard(
 ) -> None:
     """Common router-level guard: every route requires authentication, and any
     path/query parameter that names an ownable resource is owner-checked via
-    the shared resolver table. Foreign or missing IDs get the same generic
+    the shared resolver table; so are universe/multiverse/entity ids in a JSON
+    body (``_guard_body_ids``). Foreign or missing IDs get the same generic
     404. Auth-disabled local mode bypasses (the local admin owns legacy data).
 
     Usage: ``router = APIRouter(dependencies=[Depends(resource_route_guard)])``.
@@ -726,3 +807,4 @@ async def resource_route_guard(
         raw = params.get(name)
         if raw is not None:
             await resolve(db, principal, raw)
+    await _guard_body_ids(request, db, principal)

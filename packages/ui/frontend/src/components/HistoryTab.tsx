@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History, Loader2, ScrollText } from "lucide-react";
-import { changeLogApi } from "@/lib/api";
+import { ApiError, changeLogApi } from "@/lib/api";
 import type { ChangeLogEntry } from "@/lib/types";
 import { CHANGE_LOG_KEYS } from "@/lib/query-keys";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -99,7 +99,11 @@ export function HistoryTab() {
           <Loader2 className="w-4 h-4 animate-spin" /> Loading history…
         </div>
       ) : q.isError ? (
-        <div className="text-xs text-rose-400 py-8 text-center">Could not load the change log.</div>
+        <div className="text-xs text-rose-400 py-8 text-center">
+          {q.error instanceof ApiError && q.error.status === 403
+            ? "Canon history is limited to administrators for now."
+            : "Could not load the change log."}
+        </div>
       ) : entries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-white/5 p-12 text-center text-slate-600">
           <ScrollText className="w-8 h-8 mx-auto mb-3 opacity-20" />

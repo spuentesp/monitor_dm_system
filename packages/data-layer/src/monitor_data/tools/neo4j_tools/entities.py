@@ -48,6 +48,9 @@ def neo4j_create_entity(params: EntityCreate) -> EntityResponse:
     Raises:
         ValueError: If universe_id doesn't exist, archetype_id is invalid, or validation fails
     """
+    # Fail closed before touching the graph: with an acting owner bound, the
+    # universe must be theirs (no-op in local mode, scripts and workers).
+    assert_universe_write(params.universe_id, resource="entity_create")
     client = get_neo4j_client()
 
     # Verify universe exists
@@ -369,6 +372,7 @@ def neo4j_update_entity(entity_id: UUID, params: EntityUpdate) -> EntityResponse
     Raises:
         ValueError: If entity doesn't exist or verification fails
     """
+    assert_entity_write(entity_id, resource="entity_update")
     client = get_neo4j_client()
 
     # Verify entity exists
@@ -464,6 +468,7 @@ def neo4j_delete_entity(entity_id: UUID, force: bool = False) -> dict[str, Any]:
     Raises:
         ValueError: If entity doesn't exist or has dependent data (when force=False)
     """
+    assert_entity_write(entity_id, resource="entity_delete")
     client = get_neo4j_client()
 
     # Verify entity exists

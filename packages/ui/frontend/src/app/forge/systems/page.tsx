@@ -20,7 +20,7 @@ import {
   Dice1,
   Star,
 } from "lucide-react";
-import { entitiesApi } from "@/lib/api";
+import { authApi, entitiesApi } from "@/lib/api";
 import type { Character, RPGSystem, RuleInfo, AttributeInfo, SkillInfo, ResourceInfo } from "@/lib/types";
 import { cn, truncate } from "@/lib/utils";
 import { ENTITY_KEYS } from "@/lib/query-keys";
@@ -44,11 +44,14 @@ function SystemItem({
   active,
   onClick,
   onDelete,
+  canDelete,
 }: {
   system: RPGSystem;
   active: boolean;
   onClick: () => void;
   onDelete: (id: string) => void;
+  /** Systems are shared by every user; only admins may delete them. */
+  canDelete: boolean;
 }) {
   return (
     <button
@@ -91,7 +94,7 @@ function SystemItem({
           </div>
         </div>
         <div className="flex items-center gap-1">
-          {!system.is_builtin && (
+          {!system.is_builtin && canDelete && (
             <span
               role="button"
               onClick={(e) => { e.stopPropagation(); if (window.confirm(`Delete "${system.name}"?`)) onDelete(system.id); }}
@@ -613,6 +616,9 @@ export default function SystemsPage() {
   const [tab, setTab] = useState<TabId>("overview");
 
   const { data: systems = [], isLoading } = useSystems();
+  // Unknown (still loading / not resolvable) keeps the button: the server enforces it.
+  const me = useQuery({ queryKey: ["auth", "me"], queryFn: authApi.me, staleTime: 60_000 });
+  const canDelete = me.data?.user ? Boolean(me.data.user.is_admin) : true;
 
   const deleteSystem = useMutation({
     mutationFn: entitiesApi.deleteSystem,
@@ -654,6 +660,7 @@ export default function SystemsPage() {
               active={activeSystemId === s.id}
               onClick={() => { setActiveSystemId(s.id); setTab("overview"); }}
               onDelete={(id) => deleteSystem.mutate(id)}
+              canDelete={canDelete}
             />
           ))}
         </div>

@@ -1032,11 +1032,18 @@ export const entitiesApi = {
     ),
   listCharacters: (systemId: string) =>
     req<Character[]>(`/entities/systems/${systemId}/characters`),
-  search: (q: string, limit?: number) =>
-    req<Array<{ id: string; name: string; type: string; description: string }>>(
-      "/entities/search",
-      { query: { q, limit } },
-    ),
+  // There is no /entities/search route; the owner-scoped entity list takes `q`.
+  search: async (q: string, limit?: number) => {
+    const page = await req<{
+      items: Array<{ id: string; name: string; entity_type: string; description?: string | null }>;
+    }>("/entities/npcs", { query: { q, limit } });
+    return page.items.map((i) => ({
+      id: i.id,
+      name: i.name,
+      type: i.entity_type,
+      description: i.description ?? "",
+    }));
+  },
   // ── Standalone Characters (Roleplay UI) ──
   listStandaloneCharacters: (params?: { limit?: number; offset?: number }) =>
     req<StandaloneCharacter[]>("/entities/characters", { query: params as Record<string, string | number | undefined> }),

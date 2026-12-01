@@ -2432,6 +2432,8 @@ async def batch_create_entities(
 async def batch_update_entities(
     # reason: FastAPI body parameter typed as bare `dict`; mypy rejects dynamic body schemas without an Annotated[Body(), ...] wrapping
     body: dict,  # type: ignore
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
     # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 ) -> dict:  # type: ignore
     """Update multiple entities in a single operation.
@@ -2452,6 +2454,12 @@ async def batch_update_entities(
         request = EntityBatchUpdateRequest(**body)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # The ids sit inside the body's list, out of the router guard's sight:
+    # every one must be an entity in a universe the caller owns (all-or-nothing).
+    await require_entities_owner(
+        db, principal, [i["entity_id"] for i in request.updates if isinstance(i.get("entity_id"), (str, UUID))]
+    )
 
     updates = []
     for item in request.updates:
