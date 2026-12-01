@@ -81,3 +81,18 @@ def test_without_an_owner_nothing_is_asserted(fakes):
     with pytest.raises(_GraphTouched):
         entity_tools.neo4j_create_entity(_create(THEIR_WORLD))
     assert fakes == []  # the registry was never consulted
+
+
+def test_batch_delete_reports_the_entities_it_deleted(monkeypatch):
+    """The batch tool looked for result["status"] == "deleted", a key the single
+    delete never returns, so a batch that deleted everything reported every
+    entity as failed."""
+    ids = [uuid4(), uuid4()]
+    monkeypatch.setattr(
+        entity_tools, "neo4j_delete_entity", lambda eid, force=False: {"entity_id": str(eid), "deleted": True}
+    )
+
+    out = entity_tools.neo4j_batch_delete_entities(ids, force=True)
+
+    assert out["succeeded"] == 2 and out["failed"] == 0 and out["errors"] == []
+    assert out["deleted"] == [str(i) for i in ids]

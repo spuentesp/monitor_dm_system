@@ -299,6 +299,19 @@ class TestForeignWritesInJsonBodies:
         assert r.status_code == 404
         assert writes == []
 
+    def test_owner_can_batch_delete_their_own_entities(self, two_worlds, writes):
+        """The handler read request.continue_on_error, which the schema never
+        declared: every batch delete was a 500, owner or not."""
+        c, _, w = two_worlds
+        r = c.request(
+            "DELETE",
+            "/api/entities/entities/batch",
+            json={"entity_ids": [w["own"]], "force": True},
+            headers=_csrf(c),
+        )
+        assert r.status_code == 200, r.text
+        assert [name for name, _ in writes] == ["neo4j_batch_delete_entities"]
+
     def test_edge_to_a_foreign_entity(self, two_worlds, writes):
         c, _, w = two_worlds
         r = c.post(

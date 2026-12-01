@@ -219,6 +219,7 @@ class EntityBatchDeleteRequest(BaseModel):
 
     entity_ids: list[UUID] = Field(min_length=1, max_length=100)
     force: bool = Field(default=False, description="Force delete even if entity has relationships")
+    continue_on_error: bool = Field(default=False)
 
 
 class EntityBatchDeleteResponse(BaseModel):

@@ -1018,7 +1018,8 @@ def neo4j_batch_delete_entities(
     for i, entity_id in enumerate(entity_ids):
         try:
             result = neo4j_delete_entity(entity_id, force=force)
-            if result.get("status") == "deleted":
+            # neo4j_delete_entity returns {"deleted": True, ...}; there is no "status" key.
+            if result.get("deleted"):
                 deleted.append(str(entity_id))
             else:
                 errors.append(
