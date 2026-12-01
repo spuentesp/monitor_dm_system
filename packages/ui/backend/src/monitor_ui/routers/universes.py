@@ -48,7 +48,7 @@ from monitor_data.tools.neo4j_tools import (
     neo4j_update_multiverse,
     neo4j_update_universe,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from monitor_ui.auth import Principal, get_current_user, get_postgres
 from monitor_ui.ownership import (
@@ -59,7 +59,7 @@ from monitor_ui.ownership import (
     resource_route_guard,
 )
 
-from .ingest_shared import db_op
+from .ingest_shared import db_op, validation_detail
 
 log = structlog.get_logger()
 
@@ -460,6 +460,8 @@ async def create_universe(
         return _u_to_dict(u)
     except HTTPException:
         raise
+    except ValidationError as exc:  # a ValueError subclass: must come first
+        raise HTTPException(422, validation_detail(exc)) from exc
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     except Exception as exc:

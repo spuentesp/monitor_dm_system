@@ -16,11 +16,11 @@
  *   try { ... } catch (e) { notify("error", errorMessage(e)); }
  */
 export function errorMessage(err: unknown): string {
-  if (typeof err === "string") return err;
+  if (typeof err === "string") return apiDetail(err);
   if (err == null) return String(err);
   if (typeof err === "object" && "message" in err) {
     const m = (err as { message?: unknown }).message;
-    if (typeof m === "string" && m.length > 0) return m;
+    if (typeof m === "string" && m.length > 0) return apiDetail(m);
   }
   if (err instanceof Error) return err.message;
   try {
@@ -28,4 +28,36 @@ export function errorMessage(err: unknown): string {
   } catch {
     return String(err);
   }
+}
+
+/**
+ * ApiError carries the raw response body. When that body is FastAPI's
+ * `{"detail": ...}` JSON, show the detail text instead of the JSON: a string
+ * as-is, a validation list as "field: message" pairs. Anything else is
+ * returned unchanged.
+ */
+export function apiDetail(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return text;
+  }
+  if (!parsed || typeof parsed !== "object" || !("detail" in parsed)) return text;
+  const detail = (parsed as { detail: unknown }).detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((d) => {
+        if (!d || typeof d !== "object") return String(d);
+        const { loc, msg } = d as { loc?: unknown; msg?: unknown };
+        const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
+        return field ? `${field}: ${String(msg ?? "invalid")}` : String(msg ?? "invalid");
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join("; ");
+  }
+  return text;
 }

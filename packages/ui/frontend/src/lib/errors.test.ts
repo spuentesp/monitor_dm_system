@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { errorMessage } from "./errors";
+import { apiDetail, errorMessage } from "./errors";
 
 describe("errorMessage", () => {
   it("returns the string itself when given a string", () => {
@@ -31,5 +31,29 @@ describe("errorMessage", () => {
     // Should not throw; should produce something stringifiable.
     expect(() => errorMessage(a)).not.toThrow();
     expect(typeof errorMessage(a)).toBe("string");
+  });
+});
+
+describe("errorMessage on API error bodies", () => {
+  it("shows FastAPI's detail string instead of the raw JSON", () => {
+    const raw = '{"detail":"No AI provider is set up yet."}';
+    expect(errorMessage(new Error(raw))).toBe("No AI provider is set up yet.");
+    expect(apiDetail(raw)).toBe("No AI provider is set up yet.");
+  });
+
+  it("turns a validation list into field: message pairs", () => {
+    const raw = JSON.stringify({
+      detail: [
+        { loc: ["body", "name"], msg: "Field required" },
+        { loc: ["body", "description"], msg: "String too long" },
+      ],
+    });
+    expect(errorMessage({ message: raw })).toBe("name: Field required; description: String too long");
+  });
+
+  it("leaves plain text and non-detail JSON alone", () => {
+    expect(errorMessage(new Error("Request timed out after 30000ms"))).toBe("Request timed out after 30000ms");
+    expect(apiDetail('{"error":"x"}')).toBe('{"error":"x"}');
+    expect(apiDetail("{not json")).toBe("{not json");
   });
 });

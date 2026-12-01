@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from monitor_data.schemas.knowledge_packs import KnowledgePackType
 from monitor_data.schemas.universe import (
     MultiverseCreate as DLMultiverseCreate,
@@ -54,13 +55,28 @@ def validate_uuid(raw: str, field: str = "id") -> UUID:
         raise HTTPException(400, f"Invalid {field} format") from exc
 
 
+def validation_detail(exc: ValidationError) -> str:
+    """One readable line for a data-layer validation failure."""
+    parts = []
+    for err in exc.errors():
+        field = ".".join(str(p) for p in err.get("loc", ()) if p != "body")
+        parts.append(f"{field}: {err.get('msg', 'invalid')}" if field else str(err.get("msg", "invalid")))
+    return "; ".join(parts) or "Invalid input"
+
+
 @contextmanager
 def db_op(label: str = "Database unavailable") -> Generator[None, None, None]:
-    """Context manager that wraps a DB call and translates exceptions to HTTP 503."""
+    """Context manager that wraps a DB call and translates exceptions to HTTP 503.
+
+    A data-layer validation failure is the caller's input, not an outage:
+    it becomes a 422 with the field messages.
+    """
     try:
         yield
     except HTTPException:
         raise
+    except ValidationError as exc:
+        raise HTTPException(422, validation_detail(exc)) from exc
     except Exception as exc:
         raise HTTPException(503, f"{label}: {exc}") from exc
 

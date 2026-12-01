@@ -86,6 +86,11 @@ class TestOmniverseResponse:
 
 
 class TestMultiverseCreate:
+    def test_description_is_optional(self):
+        """M-2 spec: description defaults to "" (the UI labels it optional)."""
+        m = MultiverseCreate(omniverse_id=uuid4(), name="Realms", system_name="Custom")
+        assert m.description == ""
+
     def test_minimal(self):
         m = MultiverseCreate(
             omniverse_id=uuid4(),
@@ -185,6 +190,15 @@ class TestMultiverseFilter:
 
 
 class TestUniverseCreate:
+    def test_description_is_optional(self):
+        """M-4 spec: description defaults to "" (the UI labels it optional)."""
+        u = UniverseCreate(multiverse_id=uuid4(), name="Mortal Realms")
+        assert u.description == ""
+
+    def test_description_max_length(self):
+        with pytest.raises(ValueError):
+            UniverseCreate(multiverse_id=uuid4(), name="x", description="d" * 2001)
+
     def test_minimal(self):
         u = UniverseCreate(
             multiverse_id=uuid4(),

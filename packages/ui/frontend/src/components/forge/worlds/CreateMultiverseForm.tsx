@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Loader2, Plus, X } from "lucide-react";
 import { universesApi } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import type { Multiverse } from "@/lib/types";
 
 /**
@@ -66,6 +67,11 @@ export function CreateMultiverseForm({
         {mut.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
         Create
       </button>
+      {mut.isError && (
+        <p role="alert" className="text-[11px] text-red-400">
+          Couldn&apos;t create it: {errorMessage(mut.error)}
+        </p>
+      )}
     </motion.div>
   );
 }

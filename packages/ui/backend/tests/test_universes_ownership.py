@@ -368,3 +368,36 @@ class TestLocalMode:
         finally:
             app.dependency_overrides.pop(get_postgres, None)
             get_settings.cache_clear()
+
+
+class TestBlankWorldCreation:
+    """Usability test 2026-12-01: the Blank-world forms label Description
+    "optional", but an empty one failed as a silent 503 (multiverse) / 404
+    (universe). Specs M-2/M-4 define description as optional (default "")."""
+
+    def test_multiverse_and_universe_without_description(self, client: TestClient):
+        _signup(client, "maya@example.com", "maya")
+        r = client.post("/api/universes/multiverses", json={"name": "Ashfall"}, headers=_csrf(client))
+        assert r.status_code == 201, r.text
+        r = client.post(
+            "/api/universes/universes",
+            json={"name": "Ashfall", "multiverse_id": r.json()["id"], "description": ""},
+            headers=_csrf(client),
+        )
+        assert r.status_code == 201, r.text
+
+    def test_invalid_input_is_a_422_naming_the_field_not_404_or_503(self, client: TestClient):
+        _signup(client, "maya@example.com", "maya")
+        r = client.post(
+            "/api/universes/multiverses", json={"name": "A", "description": "x" * 2001}, headers=_csrf(client)
+        )
+        assert r.status_code == 422, r.text
+        assert "description" in r.json()["detail"] and "Database unavailable" not in r.json()["detail"]
+        mv_id, _ = _make_world(client)
+        r = client.post(
+            "/api/universes/universes",
+            json={"name": "B", "multiverse_id": mv_id, "description": "x" * 2001},
+            headers=_csrf(client),
+        )
+        assert r.status_code == 422, r.text
+        assert "description" in r.json()["detail"]
