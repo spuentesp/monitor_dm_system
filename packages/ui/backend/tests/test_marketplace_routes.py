@@ -209,10 +209,9 @@ class TestPublishAndImport:
         r = _post(alice, "/api/marketplace/listings", {"kind": "character", "source": template["template_id"]})
         assert r.status_code == 404
 
-    def test_worlds_are_not_publishable_yet(self, alice: TestClient) -> None:
+    def test_unknown_world_is_not_found(self, alice: TestClient) -> None:
         r = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": str(uuid4())})
-        assert r.status_code == 422
-
+        assert r.status_code == 404
 
 class TestListingControl:
     def test_only_the_publisher_edits_republishes_or_unlists(self, alice: TestClient, bob: TestClient) -> None:
@@ -274,3 +273,117 @@ class TestListingControl:
         assert total(kind="character_template") == 1
         assert total(tag="inn") == 1
         assert total(q="vary") == 1
+
+
+# ---------------------------------------------------------------------------
+# Worlds (M2)
+# ---------------------------------------------------------------------------
+
+WORLD_ENTITY = str(uuid4())
+
+
+def _world_export(*, sourced: bool = False) -> dict:
+    return {
+        "universe": {"name": "Ashfall", "description": "Embers", "genre": "fantasy"},
+        "entities": [{"id": WORLD_ENTITY, "name": "Mira", "entity_type": "character", "is_archetype": False}],
+        "facts": [{"statement": "Mira runs the inn.", "entity_ids": [WORLD_ENTITY], "canon_level": "canon"}],
+        "axioms": [{"statement": "Fire never dies.", "domain": "physics"}],
+        "relationships": [],
+        "has_source_provenance": sourced,
+    }
+
+
+@pytest.fixture
+def world_env(monkeypatch: pytest.MonkeyPatch, fake_db: FakePostgres):  # type: ignore[no-untyped-def]
+    """Patch the Neo4j side: export, setting creation and the CanonKeeper import."""
+    import monitor_data.tools.neo4j_tools.world_export as export_mod
+    import monitor_ui.routers.ingest_shared as ingest_shared_mod
+    from monitor_agents.canonkeeper.agent import CanonKeeper
+
+    state: dict = {"export": _world_export(), "exported": [], "imports": []}
+
+    def fake_export(universe_id):  # type: ignore[no-untyped-def]
+        state["exported"].append(str(universe_id))
+        return state["export"]
+
+    def fake_create_setting(name, system_name, game_system_id=None):  # type: ignore[no-untyped-def]
+        return uuid4(), uuid4()
+
+    async def fake_import(self, payload, *, universe_id, listing_id):  # type: ignore[no-untyped-def]
+        state["imports"].append({"payload": payload, "universe_id": str(universe_id), "listing_id": listing_id})
+        return {"counts": {"entities": 1, "facts": 1, "axioms": 1, "relationships": 0}, "errors": [], "error_count": 0}
+
+    monkeypatch.setattr(export_mod, "neo4j_export_world_canon", fake_export)
+    monkeypatch.setattr(ingest_shared_mod, "_create_setting", fake_create_setting)
+    monkeypatch.setattr(CanonKeeper, "import_world_payload", fake_import)
+    return state
+
+
+async def _own_world(fake_db: FakePostgres, username: str, *, kind: str = "world") -> str:
+    world_id = str(uuid4())
+    await fake_db.world_upsert(
+        {
+            "id": world_id,
+            "owner_id": UUID(_user_id(fake_db, username)),
+            "label": "Ashfall",
+            "active": True,
+            "kind": kind,
+        }
+    )
+    return world_id
+
+
+class TestWorldListings:
+    async def test_world_round_trip(self, alice: TestClient, bob: TestClient, fake_db, world_env) -> None:
+        world_id = await _own_world(fake_db, "alice")
+        listing = _publish(alice, "world", world_id, summary="A grim city")
+
+        assert listing["title"] == "Ashfall"
+        assert listing["counts"] == {"entities": 1, "facts": 1, "axioms": 1, "relationships": 0}
+        assert listing["contains_ingested"] is False
+        assert world_env["exported"] == [world_id]
+        assert WORLD_ENTITY not in json.dumps(listing) and world_id not in json.dumps(listing)
+
+        imported = _post(bob, f"/api/marketplace/listings/{listing['listing_id']}/import")
+        assert imported.status_code == 201, imported.text
+        body = imported.json()
+        assert body["kind"] == "world" and body["name"] == "Ashfall" and body["error_count"] == 0
+
+        # The new world is registered to Bob, and the import ran into it.
+        new_world = fake_db.worlds[body["created_id"]]
+        assert str(new_world["owner_id"]) == _user_id(fake_db, "bob")
+        assert world_env["imports"][0]["universe_id"] == body["created_id"]
+        assert world_env["imports"][0]["listing_id"] == listing["listing_id"]
+        # Alice cannot reach Bob's copy.
+        assert await fake_db.world_get_for_owner(body["created_id"], UUID(_user_id(fake_db, "alice"))) is None
+
+    async def test_cannot_publish_someone_elses_world(
+        self, alice: TestClient, bob: TestClient, fake_db, world_env
+    ) -> None:
+        world_id = await _own_world(fake_db, "alice")
+        r = _post(bob, "/api/marketplace/listings", {"kind": "world", "source": world_id})
+        assert r.status_code == 404
+        assert world_env["exported"] == []
+
+    async def test_conversatory_is_never_publishable(self, alice: TestClient, fake_db, world_env) -> None:
+        world_id = await _own_world(fake_db, "alice", kind="conversatory")
+        r = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": world_id})
+        assert r.status_code == 404
+
+    async def test_ingested_world_needs_attestation(self, alice: TestClient, fake_db, world_env, mongo) -> None:
+        world_env["export"] = _world_export(sourced=True)
+        world_id = await _own_world(fake_db, "alice")
+
+        refused = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": world_id})
+        assert refused.status_code == 422
+        assert "right to share" in refused.json()["detail"]
+
+        listing = _publish(alice, "world", world_id, attest=True)
+        assert listing["contains_ingested"] is True
+        stored = mongo.get_collection("marketplace_listings").find_one({"listing_id": listing["listing_id"]})
+        assert stored["attestation"]["by"] == _user_id(fake_db, "alice")
+
+        # Republishing ingested content needs the attestation again.
+        lid = listing["listing_id"]
+        assert _post(alice, f"/api/marketplace/listings/{lid}/republish").status_code == 422
+        assert _post(alice, f"/api/marketplace/listings/{lid}/republish", {"attest": True}).status_code == 200

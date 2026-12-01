@@ -1,5 +1,5 @@
 """
-Marketplace: publish characters and character templates (worlds follow in M2)
+Marketplace: publish worlds, characters and character templates
 as frozen listings that other signed-in users import as their own copies.
 
 Use cases: MP-10 (publish), MP-11 (browse and import).
@@ -15,6 +15,7 @@ source is never read or written on import.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -25,8 +26,11 @@ from pydantic import BaseModel, Field
 
 from monitor_data.db.postgres import PostgresClient
 from monitor_data.interop.marketplace_payloads import (
+    build_world_payload,
+    clean_world_payload,
     sanitize_character_card,
     sanitize_character_template,
+    world_payload_counts,
 )
 from monitor_data.schemas.character_templates import CharacterTemplateCreate
 from monitor_data.schemas.marketplace import (
@@ -57,6 +61,7 @@ from monitor_ui.auth import Principal, get_current_user, get_postgres, is_local_
 from monitor_ui.ownership import (
     require_character_owner,
     require_listing_visible,
+    require_universe_owner,
     resource_route_guard,
 )
 
@@ -97,6 +102,8 @@ class ListingView(BaseModel):
     created_at: datetime | None
     updated_at: datetime | None
     is_mine: bool
+    #: Item counts for world listings (entities, facts, axioms, relationships).
+    counts: dict[str, int] | None = None
 
 
 class ListingDetailView(ListingView):
@@ -124,6 +131,7 @@ def _view(listing: MarketplaceListing, principal: Principal) -> ListingView:
         created_at=listing.created_at,
         updated_at=listing.updated_at,
         is_mine=listing.owner_id == str(principal.user_id),
+        counts=world_payload_counts(listing.payload) if listing.kind == ListingKind.WORLD else None,
     )
 
 
@@ -146,7 +154,7 @@ def _owner_filter(principal: Principal) -> str | None:
     return None if is_local_mode(principal) else str(principal.user_id)
 
 
-async def _build_payload(kind: ListingKind, source: str, principal: Principal) -> _Built:
+async def _build_payload(kind: ListingKind, source: str, principal: Principal, db: PostgresClient) -> _Built:
     """Snapshot one of the caller's own sources into a sanitized payload (404 if not theirs)."""
     if kind == ListingKind.CHARACTER_TEMPLATE:
         template = mongodb_get_character_template(source, owner_id=_owner_filter(principal))
@@ -165,9 +173,21 @@ async def _build_payload(kind: ListingKind, source: str, principal: Principal) -
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
         payload = sanitize_character_card(card)
         return _Built(payload=payload, default_title=payload["data"]["name"])
-    raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        detail="Publishing worlds is not available yet.",
+    # World: setting canon only (no play history), from a universe the caller owns.
+    from monitor_data.tools.neo4j_tools.world_export import neo4j_export_world_canon
+
+    row = await require_universe_owner(db, principal, source)
+    if row.get("kind") == "conversatory":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    export = await asyncio.to_thread(neo4j_export_world_canon, source)
+    try:
+        payload = build_world_payload(export)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND) from None
+    return _Built(
+        payload=payload,
+        contains_ingested=bool(export.get("has_source_provenance")),
+        default_title=payload["universe"]["name"],
     )
 
 
@@ -216,6 +236,9 @@ class ImportResult(BaseModel):
     kind: ListingKind
     created_id: str
     name: str
+    #: World imports: what was created, and items that could not be.
+    counts: dict[str, int] | None = None
+    error_count: int = 0
 
 
 @router.get("/listings", response_model=ListingPageView)
@@ -254,7 +277,7 @@ async def publish_listing(
     db: PostgresClient = Depends(get_postgres),
 ) -> ListingDetailView:
     """Publish a frozen copy of one of the caller's characters or templates (MP-10)."""
-    built = await _build_payload(body.kind, body.source, principal)
+    built = await _build_payload(body.kind, body.source, principal, db)
     attestation = _attestation(built, body.attest, principal)
     listing = mongodb_create_marketplace_listing(
         MarketplaceListingCreate(
@@ -310,7 +333,7 @@ async def republish_listing(
     listing = await require_listing_visible(db, principal, listing_id)
     _require_publisher(listing, principal)
     try:
-        built = await _build_payload(listing.kind, listing.source_ref, principal)
+        built = await _build_payload(listing.kind, listing.source_ref, principal, db)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND:
             raise HTTPException(
@@ -418,12 +441,29 @@ async def import_listing(
             doc = create_character_with_lorebook(create, entries, scan_config, owner_id=owner_id)
             result = ImportResult(kind=listing.kind, created_id=str(doc.get("id")), name=create.name)
         else:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Importing worlds is not available yet.",
-            )
+            result = await _import_world(listing, principal, db)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     mongodb_increment_marketplace_import_count(listing.listing_id)
     log.info("marketplace_listing_imported", listing_id=listing.listing_id, kind=listing.kind.value)
     return result
+
+
+async def _import_world(listing: MarketplaceListing, principal: Principal, db: PostgresClient) -> ImportResult:
+    """Create a new multiverse + universe owned by the caller and commit the payload into it."""
+    from monitor_agents.canonkeeper.agent import CanonKeeper
+
+    from monitor_ui.routers.ingest_shared import _create_setting, register_setting_owner
+
+    world = clean_world_payload(listing.payload)
+    name = world["universe"]["name"] or listing.title
+    multiverse_id, universe_id = await asyncio.to_thread(_create_setting, name, name)
+    await register_setting_owner(db, principal, multiverse_id, universe_id, name)
+    outcome = await CanonKeeper().import_world_payload(world, universe_id=universe_id, listing_id=listing.listing_id)
+    return ImportResult(
+        kind=listing.kind,
+        created_id=str(universe_id),
+        name=name,
+        counts=outcome["counts"],
+        error_count=outcome["error_count"],
+    )
