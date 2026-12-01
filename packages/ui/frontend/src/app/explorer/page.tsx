@@ -469,7 +469,7 @@ function ExplorerPageInner() {
             <div>
               <h1 className="text-lg font-semibold text-fg-primary">Graph Explorer</h1>
               <p className="text-xs text-fg-muted">
-                Q-11: drill into a universe to see entities and their relationships
+                Drill into a universe to see its entities and how they relate
               </p>
             </div>
           </div>

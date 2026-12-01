@@ -196,10 +196,10 @@ export function SetupPanel({
   return (
     <div className="glass rounded-2xl border border-cyan-500/15 p-5 space-y-5">
       <div>
-        <p className="section-label">P-18 / P-19</p>
+        <p className="section-label">Setup</p>
         <h2 className="text-lg font-semibold text-slate-100 mt-1">Start a playable session</h2>
         <p className="text-sm text-slate-500 mt-1 leading-relaxed">
-          Choose a setting (`Multiverse`), a persistent timeline (`Universe`), and who is speaking. Then continue setup and play through chat with MONITOR.
+          Choose a setting, the world timeline you will play in, and who is speaking. Then continue setup and play through chat with MONITOR.
         </p>
       </div>
 

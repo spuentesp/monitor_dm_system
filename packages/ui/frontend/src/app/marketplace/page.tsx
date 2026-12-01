@@ -16,6 +16,10 @@ import { cn } from "@/lib/utils";
 // Browse worlds, characters and character templates other users published,
 // and import your own copy. "My listings" manages what you published.
 
+function importsLabel(n: number): string {
+  return `${n} ${n === 1 ? "import" : "imports"}`;
+}
+
 const KINDS: { value: ListingKind | "all"; label: string }[] = [
   { value: "all", label: "All" },
   { value: "world", label: "Worlds" },
@@ -55,7 +59,7 @@ function ListingCard({ listing, onOpen }: { listing: MarketplaceListing; onOpen:
             includes source material
           </span>
         )}
-        <span className="ml-auto text-[10px] text-slate-500">{listing.import_count} imports</span>
+        <span className="ml-auto text-[10px] text-slate-500">{importsLabel(listing.import_count)}</span>
       </div>
       <div className="truncate text-sm font-semibold text-slate-100">{listing.title}</div>
       {listing.summary && <p className="line-clamp-2 text-xs text-slate-400">{listing.summary}</p>}
@@ -246,7 +250,7 @@ function ListingDialog({
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
               <span className={cn(KIND_META[listing.kind].tag, "text-[10px]")}>{KIND_META[listing.kind].label}</span>
               <span>{listing.is_mine ? "Published by you" : `Published by ${listing.publisher_name || "unknown"}`}</span>
-              <span>· {listing.import_count} imports</span>
+              <span>· {importsLabel(listing.import_count)}</span>
             </div>
             {listing.summary && <p className="text-sm text-slate-300">{listing.summary}</p>}
             {listing.contains_ingested && (
@@ -291,6 +295,10 @@ export default function MarketplacePage() {
           <p className="mt-1 text-sm text-slate-500">
             Worlds, characters and templates shared by other players. Importing gives you your own copy.
           </p>
+          <p className="mt-1 text-xs text-slate-600">
+            To share your own: open a world in Forge → Worlds, a character in Light RP, or a character template, and
+            choose Publish.
+          </p>
         </div>
         <div className="flex gap-1" role="tablist">
           {(["browse", "mine"] as const).map((t) => (
@@ -327,10 +335,10 @@ export default function MarketplacePage() {
           </button>
         ))}
         <label className="relative ml-auto">
-          <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-500" />
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
           <input
-            className="input-cyber py-1.5 pl-7 text-xs"
-            placeholder="Search titles and summaries"
+            className="input-cyber w-64 py-1.5 !pl-8 text-xs"
+            placeholder="Search the marketplace"
             aria-label="Search the marketplace"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

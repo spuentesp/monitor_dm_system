@@ -6,6 +6,7 @@ import { Store } from "lucide-react";
 import { DialogFooter, DialogShell } from "@/components/DialogShell";
 import { useNotify } from "@/components/NotificationProvider";
 import { ApiError, marketplaceApi } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import type { ListingKind, MarketplaceListingDetail } from "@/lib/types";
 
 // ─── Publish to the marketplace (MP-10) ───────────────────────
@@ -21,16 +22,7 @@ const KIND_LABEL: Record<ListingKind, string> = {
 
 /** FastAPI error bodies are JSON `{detail}`; fall back to the raw text. */
 export function apiDetail(err: unknown): string {
-  if (err instanceof ApiError) {
-    try {
-      const parsed = JSON.parse(err.message) as { detail?: unknown };
-      if (typeof parsed.detail === "string") return parsed.detail;
-    } catch {
-      // not JSON
-    }
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
+  return errorMessage(err);
 }
 
 function needsAttestation(err: unknown): boolean {
@@ -41,19 +33,22 @@ export function PublishDialog({
   kind,
   sourceId,
   defaultTitle,
+  defaultSummary = "",
   onClose,
   onPublished,
 }: {
   kind: ListingKind;
   sourceId: string;
   defaultTitle: string;
+  /** Prefilled summary (e.g. the world's own description); editable. */
+  defaultSummary?: string;
   onClose: () => void;
   onPublished?: (listing: MarketplaceListingDetail) => void;
 }) {
   const qc = useQueryClient();
   const { notify } = useNotify();
   const [title, setTitle] = useState(defaultTitle);
-  const [summary, setSummary] = useState("");
+  const [summary, setSummary] = useState(defaultSummary);
   const [tags, setTags] = useState("");
   const [askAttest, setAskAttest] = useState(false);
   const [attest, setAttest] = useState(false);
@@ -74,7 +69,7 @@ export function PublishDialog({
       }),
     onSuccess: (listing) => {
       void qc.invalidateQueries({ queryKey: ["marketplace"] });
-      notify("success", `Published "${listing.title}" to the marketplace`);
+      notify("success", `Published "${listing.title}". Find it under Marketplace → My listings.`);
       onPublished?.(listing);
       onClose();
     },

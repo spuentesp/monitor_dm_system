@@ -2058,8 +2058,22 @@ export interface HealthCheck {
 }
 
 export const systemApi = {
-  /** Get backend health status. */
-  getHealth: () => req<HealthCheck>("/health", { query: { deep: "true" }, timeout: 8000 }),
+  /**
+   * Get backend health status. The deep check (per-database status) is
+   * operator-only; for everyone else the server answers 401/403, which means
+   * it is up — so fall back to the public liveness check rather than report
+   * the backend as offline.
+   */
+  getHealth: async (): Promise<HealthCheck> => {
+    try {
+      return await req<HealthCheck>("/health", { query: { deep: "true" }, timeout: 8000 });
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        return req<HealthCheck>("/health", { timeout: 8000 });
+      }
+      throw err;
+    }
+  },
 };
 
 // ─── Auth & admin console ────────────────────────────────────

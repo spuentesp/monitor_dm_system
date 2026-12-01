@@ -490,9 +490,9 @@ function UniverseDetail({ universe, onDelete }: { universe: Universe; onDelete?:
           onClick={() => setPublishing(true)}
           aria-label="Publish universe to the marketplace"
           title="Publish to the marketplace"
-          className="p-1.5 rounded-lg transition-all flex-shrink-0 text-slate-600 hover:text-cyan-300 hover:bg-white/5"
+          className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] transition-all flex-shrink-0 text-slate-500 hover:text-cyan-300 hover:bg-white/5"
         >
-          <Store className="w-3.5 h-3.5" />
+          <Store className="w-3.5 h-3.5" /> Publish
         </button>
         <button
           onClick={() => setEditing((v) => !v)}
@@ -508,7 +508,13 @@ function UniverseDetail({ universe, onDelete }: { universe: Universe; onDelete?:
       </div>
 
       {publishing && (
-        <PublishDialog kind="world" sourceId={u.id} defaultTitle={u.name} onClose={() => setPublishing(false)} />
+        <PublishDialog
+          kind="world"
+          sourceId={u.id}
+          defaultTitle={u.name}
+          defaultSummary={u.description ?? ""}
+          onClose={() => setPublishing(false)}
+        />
       )}
       {editing ? (
         <UniverseEditForm universe={u} onClose={() => setEditing(false)} />

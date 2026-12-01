@@ -12,12 +12,12 @@ import * as api from "@/lib/api";
 import { NotificationProvider } from "@/components/NotificationProvider";
 import { PublishDialog, apiDetail } from "./PublishDialog";
 
-function renderDialog(onClose = vi.fn()) {
+function renderDialog(onClose = vi.fn(), defaultSummary?: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <NotificationProvider>
-        <PublishDialog kind="world" sourceId="u1" defaultTitle="Ashfall" onClose={onClose} />
+        <PublishDialog kind="world" sourceId="u1" defaultTitle="Ashfall" defaultSummary={defaultSummary} onClose={onClose} />
       </NotificationProvider>
     </QueryClientProvider>,
   );
@@ -27,6 +27,15 @@ function renderDialog(onClose = vi.fn()) {
 beforeEach(() => vi.restoreAllMocks());
 
 describe("PublishDialog", () => {
+  it("prefills the summary from the world's description and publishes it", async () => {
+    const publish = vi.spyOn(api.marketplaceApi, "publish").mockResolvedValue({ title: "Ashfall" } as never);
+    renderDialog(vi.fn(), "A city of embers");
+
+    expect((screen.getByLabelText("Summary") as HTMLTextAreaElement).value).toBe("A city of embers");
+    await userEvent.click(screen.getByRole("button", { name: "Publish" }));
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ summary: "A city of embers" }));
+  });
+
   it("publishes with the edited fields and closes", async () => {
     const publish = vi.spyOn(api.marketplaceApi, "publish").mockResolvedValue({ title: "Ashfall" } as never);
     const onClose = renderDialog();

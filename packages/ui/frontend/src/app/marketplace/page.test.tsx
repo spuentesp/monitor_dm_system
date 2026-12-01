@@ -74,6 +74,20 @@ describe("/marketplace", () => {
     expect(screen.getByText(/12 entities · 30 facts · 3 axioms · 8 relationships/)).toBeInTheDocument();
   });
 
+  it("says how to publish on the Browse tab, and words a single import correctly", async () => {
+    listSpy.mockResolvedValue({
+      listings: [{ ...WORLD, import_count: 1 }, CHARACTER],
+      total: 2,
+      limit: 60,
+      offset: 0,
+    });
+    renderPage();
+    expect(await screen.findByText("1 import")).toBeInTheDocument();
+    expect(screen.getByText("2 imports")).toBeInTheDocument();
+    expect(screen.queryByText("1 imports")).toBeNull();
+    expect(screen.getByText(/To share your own/)).toBeInTheDocument();
+  });
+
   it("filters by kind and switches to My listings", async () => {
     renderPage();
     await screen.findByText("Ashfall");

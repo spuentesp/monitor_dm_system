@@ -28,7 +28,7 @@ import {
   PowerOff,
   WifiOff,
 } from "lucide-react";
-import { jobsHealthApi } from "@/lib/api";
+import { ApiError, jobsHealthApi } from "@/lib/api";
 import type { JobsHealthResponse } from "@/lib/types";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { FORGE_KEYS } from "@/lib/query-keys";
@@ -122,13 +122,29 @@ const STATE_STYLE: Record<PipelineHealthState, { classes: string; Icon: React.El
   healthy:           { classes: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300", Icon: CheckCircle2 },
 };
 
+/**
+ * Pipeline health is operator data: a signed-in non-admin gets 401/403.
+ * That is not an outage, so it resolves to null (render nothing) instead of
+ * failing into "Health unreachable".
+ */
+async function fetchHealthIfAllowed(): Promise<JobsHealthResponse | null> {
+  try {
+    return await jobsHealthApi.health();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return null;
+    throw err;
+  }
+}
+
 export function PipelineHealthChip({ className }: { className?: string }) {
   const { data, isError, isLoading } = useQuery({
     queryKey: FORGE_KEYS.jobsHealth,
-    queryFn: jobsHealthApi.health,
+    queryFn: fetchHealthIfAllowed,
     staleTime: 10_000,
     refetchInterval: 20_000, // spec: poll health every 15–30s
   });
+
+  if (data === null) return null; // not an operator: nothing to show
 
   const health = derivePipelineHealth(data, isError, isLoading);
   const { classes, Icon, spin } = STATE_STYLE[health.state];
