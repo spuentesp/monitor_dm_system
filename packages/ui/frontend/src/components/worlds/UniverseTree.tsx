@@ -24,7 +24,9 @@ import {
   Trash2,
   Users,
   X,
+  Store,
 } from "lucide-react";
+import { PublishDialog } from "@/components/marketplace/PublishDialog";
 import { ApiError, storiesApi, universesApi } from "@/lib/api";
 import type {
   Multiverse,
@@ -444,6 +446,7 @@ function UniverseEditForm({ universe, onClose }: { universe: Universe; onClose: 
 function UniverseDetail({ universe, onDelete }: { universe: Universe; onDelete?: (id: string) => void }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   // Re-fetch for live counts (tree rows may hold a stale list entry)
   const { data: fresh } = useQuery({
     queryKey: ["universe", universe.id],
@@ -484,6 +487,14 @@ function UniverseDetail({ universe, onDelete }: { universe: Universe; onDelete?:
           </div>
         </div>
         <button
+          onClick={() => setPublishing(true)}
+          aria-label="Publish universe to the marketplace"
+          title="Publish to the marketplace"
+          className="p-1.5 rounded-lg transition-all flex-shrink-0 text-slate-600 hover:text-cyan-300 hover:bg-white/5"
+        >
+          <Store className="w-3.5 h-3.5" />
+        </button>
+        <button
           onClick={() => setEditing((v) => !v)}
           aria-label="Edit universe"
           title="Edit universe"
@@ -496,6 +507,9 @@ function UniverseDetail({ universe, onDelete }: { universe: Universe; onDelete?:
         </button>
       </div>
 
+      {publishing && (
+        <PublishDialog kind="world" sourceId={u.id} defaultTitle={u.name} onClose={() => setPublishing(false)} />
+      )}
       {editing ? (
         <UniverseEditForm universe={u} onClose={() => setEditing(false)} />
       ) : (

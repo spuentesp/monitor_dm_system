@@ -8,6 +8,7 @@ import { CharacterChat } from "@/components/characters/CharacterChat";
 import { DialogShell } from "@/components/DialogShell";
 import { CharacterCardGrid } from "@/components/lightrp/CharacterCardGrid";
 import { CharacterCreateDialog } from "@/components/lightrp/CharacterCreateDialog";
+import { PublishDialog } from "@/components/marketplace/PublishDialog";
 import { RecentChatsRail } from "@/components/lightrp/RecentChatsRail";
 import { UniverseCharacterPicker } from "@/components/lightrp/UniverseCharacterPicker";
 import { AssetGallery, PendingAssetPreview } from "@/components/visual/AssetGallery";
@@ -40,6 +41,7 @@ export default function LightRpPage() {
   } | null>(null);
   const [identityFor, setIdentityFor] = useState<StandaloneCharacter | null>(null);
   const [galleryFor, setGalleryFor] = useState<StandaloneCharacter | null>(null);
+  const [publishing, setPublishing] = useState<StandaloneCharacter | null>(null);
 
   const charactersQ = useQuery({
     queryKey: ["standalone-characters"],
@@ -195,6 +197,7 @@ export default function LightRpPage() {
             onGeneratePortrait={(c) => void generatePortrait(c)}
             onEditVisualIdentity={setIdentityFor}
             onVisualReferences={setGalleryFor}
+            onPublish={setPublishing}
             onDelete={(c) => void deleteChar(c)}
           />
         </>
@@ -224,6 +227,14 @@ export default function LightRpPage() {
         </DialogShell>
       )}
 
+      {publishing && (
+        <PublishDialog
+          kind="character"
+          sourceId={publishing.id}
+          defaultTitle={publishing.name}
+          onClose={() => setPublishing(null)}
+        />
+      )}
       {identityFor && (
         <DialogShell
           title={`Visual identity — ${identityFor.name}`}

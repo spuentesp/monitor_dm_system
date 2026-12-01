@@ -1,6 +1,6 @@
 "use client";
 
-import { Brain, Images, MessageCircle, MoreVertical, Palette, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { Brain, Images, MessageCircle, MoreVertical, Palette, Plus, Sparkles, Store, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { apiUrl } from "@/lib/api";
 import { useDismissRef } from "@/lib/useDismissRef";
@@ -17,6 +17,7 @@ export function CharacterCardGrid({
   onGeneratePortrait,
   onEditVisualIdentity,
   onVisualReferences,
+  onPublish,
   onDelete,
 }: {
   characters: StandaloneCharacter[];
@@ -24,6 +25,7 @@ export function CharacterCardGrid({
   onGeneratePortrait?: (c: StandaloneCharacter) => void;
   onEditVisualIdentity?: (c: StandaloneCharacter) => void;
   onVisualReferences?: (c: StandaloneCharacter) => void;
+  onPublish?: (c: StandaloneCharacter) => void;
   onDelete: (c: StandaloneCharacter) => void;
 }) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -100,6 +102,17 @@ export function CharacterCardGrid({
 
           {menuFor === c.id && (
             <div className="absolute right-3 top-12 z-10 w-44 rounded-lg border border-white/10 bg-slate-900/95 py-1 shadow-xl">
+              {onPublish && (
+                <button
+                  onClick={() => {
+                    setMenuFor(null);
+                    onPublish(c);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-slate-300 hover:bg-white/5"
+                >
+                  <Store className="h-3 w-3 text-cyan-300" /> Publish to marketplace
+                </button>
+              )}
               {onGeneratePortrait && (
                 <button
                   onClick={() => {

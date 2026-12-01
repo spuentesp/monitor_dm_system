@@ -6,6 +6,7 @@ import { X, Save, Loader2 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 
 import { characterTemplatesApi } from "@/lib/api";
+import { PublishDialog } from "@/components/marketplace/PublishDialog";
 import type { CharacterTemplate } from "@/lib/types";
 
 /**
@@ -35,6 +36,7 @@ export function TemplateEditor({
   const [portraitUrl, setPortraitUrl] = useState(template?.portrait_url ?? "");
   const [firstMessage, setFirstMessage] = useState(template?.first_message ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const createMutation = useMutation({
@@ -217,9 +219,20 @@ export function TemplateEditor({
                   <button type="button" onClick={() => setConfirmDelete(false)} className="text-xs text-slate-400">Keep</button>
                 </>
               ) : (
-                <button type="button" onClick={() => setConfirmDelete(true)} className="text-xs text-red-400">Delete template</button>
+                <>
+                  <button type="button" onClick={() => setConfirmDelete(true)} className="text-xs text-red-400">Delete template</button>
+                  <button type="button" onClick={() => setPublishing(true)} className="text-xs text-cyan-300">Publish to marketplace</button>
+                </>
               )}
             </div>
+          )}
+          {template && publishing && (
+            <PublishDialog
+              kind="character_template"
+              sourceId={template.template_id}
+              defaultTitle={template.name}
+              onClose={() => setPublishing(false)}
+            />
           )}
           <button
             onClick={onClose}

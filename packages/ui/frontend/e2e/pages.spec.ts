@@ -12,6 +12,7 @@ const PAGES: Array<{ path: string; landmark: RegExp }> = [
   { path: "/settings", landmark: /settings|LLM/i },
   { path: "/forgot-password", landmark: /forgot password/i },
   { path: "/reset-password", landmark: /set a new password/i },
+  { path: "/marketplace", landmark: /marketplace/i },
 ];
 
 for (const { path, landmark } of PAGES) {
