@@ -59,7 +59,14 @@ from pydantic import BaseModel
 from monitor_ui.config import get_settings
 
 from monitor_data.db.postgres import PostgresClient
-from monitor_ui.auth import Principal, get_current_user, get_postgres, is_local_mode, usage_quota_guard
+from monitor_ui.auth import (
+    Principal,
+    get_current_user,
+    get_postgres,
+    is_local_mode,
+    require_admin,
+    usage_quota_guard,
+)
 from monitor_ui.ownership import (
     owned_world_ids,
     require_character_owner,
@@ -140,8 +147,16 @@ async def _query_npcs(
     offset: int,
     entity_types: list[str] | None = None,
     universe_id: str | None = None,
+    owned_universe_ids: list[str] | None = None,
 ) -> tuple[list[NPC], int]:
-    """Query Neo4j for entities of any type."""
+    """Query Neo4j for entities of any type.
+
+    ``owned_universe_ids`` is the caller's ownership scope: None only in
+    auth-disabled local mode; an empty list yields no rows, never an
+    unscoped fallback (plan D4).
+    """
+    if owned_universe_ids is not None and not owned_universe_ids:
+        return [], 0
     try:
         from monitor_data.db.neo4j import get_neo4j_client
 
@@ -153,6 +168,10 @@ async def _query_npcs(
         if universe_id:
             where_parts.append("e.universe_id = $universe_id")
             params["universe_id"] = universe_id
+
+        if owned_universe_ids is not None:
+            where_parts.append("e.universe_id IN $owned_universe_ids")
+            params["owned_universe_ids"] = owned_universe_ids
 
         if entity_types:
             where_parts.append("e.entity_type IN $entity_types")
@@ -490,12 +509,14 @@ async def list_npcs(
     universe_id: str | None = Query(default=None, description="Restrict to one universe"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> PaginatedNPCs:
     entity_types = [t.strip() for t in entity_type.split(",") if t.strip()] if entity_type else None
-    if universe_id:
-        items, total = await _query_npcs(q, limit, offset, entity_types, universe_id)
-    else:
-        items, total = await _query_npcs(q, limit, offset, entity_types)
+    # universe_id (when given) is owner-checked by the router guard; without
+    # it the list must still be limited to the caller's own universes.
+    owned = await owned_world_ids(db, principal)
+    items, total = await _query_npcs(q, limit, offset, entity_types, universe_id or None, owned)
     return PaginatedNPCs(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -793,7 +814,7 @@ def _rpg_system_from_response(system: GameSystemResponse) -> RPGSystem:
     )
 
 
-@router.post("/systems", response_model=RPGSystem, status_code=201)
+@router.post("/systems", response_model=RPGSystem, status_code=201, dependencies=[Depends(require_admin)])
 async def create_system(body: RPGSystemCreateRequest) -> RPGSystem:
     """Hand-author a game system with no source PDF (Finding 8, second gap).
 
@@ -809,7 +830,9 @@ async def create_system(body: RPGSystemCreateRequest) -> RPGSystem:
     return _rpg_system_from_response(created)
 
 
-@router.put("/systems/{system_id}", response_model=RPGSystem)
+# Game systems are shared, ownerless documents: editing or deleting one
+# changes it for every user, so these mirror /api/systems (admin-only).
+@router.put("/systems/{system_id}", response_model=RPGSystem, dependencies=[Depends(require_admin)])
 async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSystem:
     uid = validate_uuid(system_id, "system id")
 
@@ -820,7 +843,7 @@ async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSyst
     return _rpg_system_from_response(updated)
 
 
-@router.delete("/systems/{system_id}", status_code=204)
+@router.delete("/systems/{system_id}", status_code=204, dependencies=[Depends(require_admin)])
 async def delete_system(system_id: str) -> None:
     """Delete a game system from MongoDB."""
     uid = validate_uuid(system_id, "system id")

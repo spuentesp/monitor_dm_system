@@ -672,6 +672,11 @@ async def require_listing_visible(db: PostgresClient, principal: Principal, list
 _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
     "universe_id": require_universe_owner,
     "entity_id": require_entity_owner,
+    # /entities/npcs/{npc_id}[/profile]: npc_id is a Neo4j Entity id.
+    "npc_id": require_entity_owner,
+    # /entities/entities/{entity_id}/link-archetype/{archetype_id}: the
+    # archetype must live in a universe the caller owns too.
+    "archetype_id": require_entity_owner,
     "fact_id": require_fact_owner,
     "axiom_id": require_axiom_owner,
     "event_id": require_event_owner,
