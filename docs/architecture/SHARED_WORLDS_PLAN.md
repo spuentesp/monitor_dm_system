@@ -1,10 +1,11 @@
 # Shared Worlds Plan (multi-tenancy phase 2)
 
-> **Status:** proposed 2026-11-30. Needs decisions (§2) before any code.
+> **Status:** deferred 2026-12-01: the user chose a marketplace (publish and import copies)
+> instead of live shared editing — see [MARKETPLACE_PLAN.md](MARKETPLACE_PLAN.md). Kept for
+> when co-GM sharing is wanted. Originally proposed 2026-11-30.
 > Builds on [MULTI_TENANCY_PLAN.md](MULTI_TENANCY_PLAN.md) (phase 1: strict private
 > tenancy, done). Phase 1 decision D6 ("no speculative multiplayer schema") still holds:
 > this plan adds sharing of *authoring and canon*, not several players in one live scene.
-> Use cases: new `SYS-13` (share a world) and `SYS-14` (manage members), proposed here.
 
 ## 1. Goal
 
