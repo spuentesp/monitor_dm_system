@@ -1,0 +1,25 @@
+# Qdrant on Fly.io (SYS-5). Private only: REST at monitor-dm-qdrant.internal:6333.
+# Secret: QDRANT__SERVICE__API_KEY (set the same value as QDRANT_API_KEY on the backend).
+#
+#   fly volumes create qdrant_data --size 10 -a monitor-dm-qdrant --region iad
+#   fly deploy --config deploy/fly/qdrant/fly.toml --ha=false
+
+app = "monitor-dm-qdrant"
+primary_region = "iad"
+
+[build]
+  image = "qdrant/qdrant:v1.18.0"
+
+[env]
+  # Fly's private network is IPv6.
+  QDRANT__SERVICE__HOST = "::"
+  QDRANT__SERVICE__GRPC_PORT = "6334"
+  QDRANT__TELEMETRY_DISABLED = "true"
+
+[mounts]
+  source = "qdrant_data"
+  destination = "/qdrant/storage"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

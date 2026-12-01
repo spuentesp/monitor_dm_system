@@ -55,6 +55,7 @@ Welcome to the MONITOR Agent Documentation. This structure is designed to be hig
 - [Database Cluster](./5_infrastructure/database_cluster.md): The docker-compose setup.
 - [Observability](./5_infrastructure/observability.md): Structlog and tracing.
 - [Lain MCP Proxy](./5_infrastructure/lain_mcp_proxy.md): How Lain integrates.
+- [Deploy to Fly.io](./5_infrastructure/fly_deploy.md): App layout, secrets, first-run setup, verification and known limits for the hosted deploy.
 
 ## 6. Reference & Guides
 - [Gameplay Examples & GM Craft](./6_reference/_index.md): Narrative examples and design principles.

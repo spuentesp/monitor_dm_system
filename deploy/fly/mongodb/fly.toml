@@ -1,0 +1,27 @@
+# MongoDB 7 on Fly.io (SYS-5). Private only: reached at monitor-dm-mongo.internal:27017.
+# Secrets: MONGO_INITDB_ROOT_USERNAME, MONGO_INITDB_ROOT_PASSWORD (applied on first
+# boot of an empty volume only).
+#
+#   fly volumes create mongo_data --size 10 -a monitor-dm-mongo --region iad
+#   fly deploy --config deploy/fly/mongodb/fly.toml --ha=false
+
+app = "monitor-dm-mongo"
+primary_region = "iad"
+
+[build]
+  image = "mongo:7.0"
+
+[env]
+  MONGO_INITDB_DATABASE = "monitor"
+
+# Fly's private network is IPv6: listen on every address family.
+[processes]
+  app = "mongod --bind_ip_all --ipv6"
+
+[mounts]
+  source = "mongo_data"
+  destination = "/data/db"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

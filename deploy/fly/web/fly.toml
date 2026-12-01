@@ -1,0 +1,38 @@
+# MONITOR web on Fly.io (SYS-5) — the only public app.
+#
+# Deploy from the repo root:
+#   fly deploy . --config deploy/fly/web/fly.toml \
+#                --dockerfile deploy/fly/web/Dockerfile
+
+app = "monitor-dm-web"
+primary_region = "iad"
+
+[env]
+  BACKEND_UPSTREAM = "monitor-dm-backend.internal:8001"
+  # Used by the Next.js server-side /api handler (server components only;
+  # browser /api traffic goes through Caddy).
+  BACKEND_URL = "http://monitor-dm-backend.internal:8001"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Keep one machine up: an idle stop would drop open chat WebSockets.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "15s"
+    method = "GET"
+    path = "/api/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

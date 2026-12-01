@@ -46,3 +46,12 @@ llm_calls.log
 # Secrets
 .env
 **/.env.local
+
+# Fly builds (deploy/fly/*) use the repo root as context (SYS-5): keep local
+# secrets, data and docs out of it.
+.env.*
+**/.env.tokens
+infra/
+docs/
+out/
+.local_storage/
