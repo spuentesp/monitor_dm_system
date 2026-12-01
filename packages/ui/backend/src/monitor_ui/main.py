@@ -45,6 +45,7 @@ from monitor_ui.routers import (
     light_rp,
     llm_mgmt,
     lorebook,
+    marketplace,
     modes,
     openai_compat,
     pack_library,
@@ -409,6 +410,8 @@ def create_app() -> FastAPI:
     app.include_router(databases.router, prefix="/api/databases", tags=["databases"])
     app.include_router(entities.router, prefix="/api/entities", tags=["entities"])
     app.include_router(character_templates.router, prefix="/api/characters", tags=["character-templates"])
+    # Marketplace (MP-10/MP-11): publish frozen copies; others import them.
+    app.include_router(marketplace.router, prefix="/api/marketplace", tags=["marketplace"])
     app.include_router(search.router, prefix="/api/search", tags=["search"])
     app.include_router(universes.router, prefix="/api/universes", tags=["universes"])
     app.include_router(graph.router, prefix="/api/graph", tags=["graph"])

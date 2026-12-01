@@ -646,6 +646,29 @@ async def require_playable_character(db: PostgresClient, principal: Principal, c
     await require_entity_owner(db, principal, character_id)
 
 
+async def require_listing_visible(db: PostgresClient, principal: Principal, listing_id: str) -> Any:
+    """Marketplace listings (MP-11) are readable, not owned: published → every
+    signed-in user; unlisted → its publisher; removed → admins only. Anything
+    else (missing, malformed, or not visible) is the generic 404. Write rules
+    live in the marketplace router. Returns the listing.
+    """
+    from monitor_data.schemas.marketplace import ListingStatus
+    from monitor_data.tools.mongodb_tools.marketplace import mongodb_get_marketplace_listing
+
+    try:
+        lid = str(UUID(str(listing_id)))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND) from None
+    listing = mongodb_get_marketplace_listing(lid)
+    if listing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if principal.is_admin or _is_local_mode(principal) or listing.status == ListingStatus.PUBLISHED:
+        return listing
+    if listing.status == ListingStatus.UNLISTED and listing.owner_id == str(principal.user_id):
+        return listing
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+
+
 _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
     "universe_id": require_universe_owner,
     "entity_id": require_entity_owner,
@@ -674,6 +697,7 @@ _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
     "collection_id": require_collection_owner,
     "mv_id": require_multiverse_owner,
     "conversation_id": require_conversation_owner,
+    "listing_id": require_listing_visible,
 }
 
 

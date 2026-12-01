@@ -135,7 +135,10 @@ _settings = get_settings()
 
 
 async def _query_npcs(
-    q: str | None, limit: int, offset: int, entity_types: list[str] | None = None,
+    q: str | None,
+    limit: int,
+    offset: int,
+    entity_types: list[str] | None = None,
     universe_id: str | None = None,
 ) -> tuple[list[NPC], int]:
     """Query Neo4j for entities of any type."""
@@ -1074,6 +1077,60 @@ async def create_character_endpoint(
     return CharacterDetail(**_serialise_character(doc))
 
 
+def create_character_with_lorebook(
+    create: CharacterCreate,
+    lorebook_entries: list[Any],
+    scan_config: Any,
+    *,
+    owner_id: str,
+) -> dict[str, Any]:
+    """Create a standalone character owned by ``owner_id`` plus its embedded lorebook.
+
+    Shared by the card-upload import and the marketplace import (MP-11).
+    """
+    from monitor_data.tools.mongodb_tools.lorebook_tools import (
+        mongodb_bulk_create_lorebook_entries,
+        mongodb_save_scan_config,
+    )
+
+    doc = _create_character_doc({**create.model_dump(), "owner_id": owner_id})
+    character_id = doc.get("id") or doc.get("_id")
+    if character_id and lorebook_entries:
+        mongodb_bulk_create_lorebook_entries(character_id=str(character_id), entries=lorebook_entries)
+        mongodb_save_scan_config(str(character_id), scan_config)
+    return doc
+
+
+def character_card_for(character_id: str) -> dict[str, Any] | None:
+    """A standalone character as a chara_card_v2 dict with its lorebook, or None.
+
+    Callers check ownership first. Shared by card export and marketplace
+    publishing (MP-10).
+    """
+    from monitor_data.tools.mongodb_tools.lorebook_tools import (
+        mongodb_get_lorebook_entries,
+        mongodb_get_scan_config,
+    )
+
+    from .character_cards import build_character_card
+
+    doc = _get_character_doc(character_id)
+    if not doc:
+        return None
+    entries = mongodb_get_lorebook_entries(
+        character_id,
+        sort_by="order",
+        ascending=True,
+        include_inactive=True,
+    )
+    scan_config = mongodb_get_scan_config(character_id)
+    return build_character_card(
+        _serialise_character(doc),
+        lorebook_entries=[e.model_dump() for e in entries],
+        scan_config=scan_config,
+    )
+
+
 @router.post("/characters/import-card", response_model=CharacterDetail, status_code=201)
 async def import_character_card(
     file: UploadFile = File(...), principal: Principal = Depends(get_current_user)
@@ -1083,10 +1140,6 @@ async def import_character_card(
     Also imports any embedded ``character_book`` lorebook entries. For CharX
     archives, the icon asset is uploaded to MinIO and bound as the avatar.
     """
-    from monitor_data.tools.mongodb_tools.lorebook_tools import (
-        mongodb_bulk_create_lorebook_entries,
-        mongodb_save_scan_config,
-    )
     from .character_cards import (
         extract_charx_assets,
         is_charx_file,
@@ -1126,12 +1179,7 @@ async def import_character_card(
             # still a valid import.
             logger.warning("charx asset extraction failed, importing without avatar: %s", exc)
 
-    doc = _create_character_doc({**create.model_dump(), "owner_id": str(principal.user_id)})
-    character_id = doc.get("id") or doc.get("_id")
-    if character_id and lorebook_entries:
-        mongodb_bulk_create_lorebook_entries(character_id=str(character_id), entries=lorebook_entries)
-        mongodb_save_scan_config(str(character_id), scan_config)
-
+    doc = create_character_with_lorebook(create, lorebook_entries, scan_config, owner_id=str(principal.user_id))
     return CharacterDetail(**_serialise_character(doc))
 
 
@@ -1142,29 +1190,11 @@ async def export_character_card(character_id: str, principal: Principal = Depend
 
     Includes the character's lorebook as an embedded ``character_book``.
     """
-    from monitor_data.tools.mongodb_tools.lorebook_tools import (
-        mongodb_get_lorebook_entries,
-        mongodb_get_scan_config,
-    )
-    from .character_cards import build_character_card
-
     await require_character_owner(principal, character_id)
-    doc = _get_character_doc(character_id)
-    if not doc:
+    card = character_card_for(character_id)
+    if card is None:
         raise HTTPException(status_code=404, detail="Character not found")
-
-    entries = mongodb_get_lorebook_entries(
-        character_id,
-        sort_by="order",
-        ascending=True,
-        include_inactive=True,
-    )
-    scan_config = mongodb_get_scan_config(character_id)
-    return build_character_card(
-        _serialise_character(doc),
-        lorebook_entries=[e.model_dump() for e in entries],
-        scan_config=scan_config,
-    )
+    return card
 
 
 @router.get("/characters", response_model=list[CharacterDetail])

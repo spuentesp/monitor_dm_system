@@ -54,7 +54,6 @@ from monitor_data.tools.mongodb_tools import (
     mongodb_get_knowledge_pack,
     mongodb_list_knowledge_packs,
     mongodb_list_proposed_changes,
-    mongodb_list_published_packs,
     mongodb_publish_knowledge_pack,
     mongodb_update_knowledge_pack,
     mongodb_update_proposed_change,
@@ -128,14 +127,6 @@ async def list_packs(
             KnowledgePackFilter(status=pack_status, tag=None, limit=limit, owner_id=_owner_of(principal)),
         )
     return [_pack_to_dict(p) for p in result.packs]
-
-
-@router.get("/packs/public")
-async def list_public_packs(limit: int = 30) -> list[dict]:  # type: ignore[type-arg]
-    """Public gallery of published base-world packs (status=PUBLISHED)."""
-    with db_op("Database unavailable"):
-        packs = await asyncio.to_thread(mongodb_list_published_packs, limit)
-    return [_pack_to_dict(p) for p in packs]
 
 
 @router.post("/packs/{pack_id}/publish", status_code=200)

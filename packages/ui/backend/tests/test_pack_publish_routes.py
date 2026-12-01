@@ -46,23 +46,12 @@ async def test_publish_endpoint_422_when_gate_fails():
     assert "not publishable" in exc_info.value.detail
 
 
-@pytest.mark.asyncio
-async def test_public_gallery_lists_published():
-    with (
-        patch.object(pack_library, "mongodb_list_published_packs", return_value=[MagicMock_pack()]) as lst,
-        patch.object(pack_library, "_pack_to_dict", side_effect=lambda p: {"pack_id": PACK_ID}),
-    ):
-        out = await pack_library.list_public_packs(limit=10)
-    assert out == [{"pack_id": PACK_ID}]
-    lst.assert_called_once_with(10)
-
-
-def test_public_route_registered_before_pack_id_route():
-    """`/packs/public` must not be swallowed by `/packs/{pack_id}`."""
-    paths = [(r.path, sorted(r.methods)) for r in pack_library.router.routes]
-    public_idx = next(i for i, (p, _) in enumerate(paths) if p == "/packs/public")
-    by_id_idx = next(i for i, (p, _) in enumerate(paths) if p == "/packs/{pack_id}")
-    assert public_idx < by_id_idx
+def test_public_pack_gallery_route_is_retired():
+    """MP-10 plan D6: the old public pack gallery returned full pack contents
+    (incl. summaries of ingested text) to every signed-in user; the
+    marketplace replaces it with sanitized listings."""
+    paths = {r.path for r in pack_library.router.routes}
+    assert "/packs/public" not in paths
 
 
 def MagicMock_pack():
