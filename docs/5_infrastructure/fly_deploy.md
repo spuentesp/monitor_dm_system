@@ -193,7 +193,7 @@ accept the test accounts:
 uv run python scripts/live_tenancy_smoke.py \
   --base-url https://monitor-dm-web.fly.dev \
   --admin-login operator --admin-password '<admin password>' \
-  --stages admin_login,invites_signup,create_resources,cross_tenant,forgot_probe,admin_controls
+  --stages admin_login,invites_signup,create_resources,cross_tenant,marketplace,forgot_probe,admin_controls
 ```
 
 Finish with one live play session in the browser: create a world, start a

@@ -1,6 +1,8 @@
 # Marketplace Plan — publish and import worlds and characters
 
-> **Status:** in progress (2026-12-01). Use cases: **MP-10** (publish to the
+> **Status:** M1–M4 implemented (2026-12-01): code, hermetic tests and a live-smoke stage.
+> **Not yet verified against a live stack** — the world-export Cypher has not run on a real
+> Neo4j (no Docker in the dev environment that day). See §8. Use cases: **MP-10** (publish to the
 > marketplace) and **MP-11** (browse and import from the marketplace), EPIC 10.
 > Supersedes [SHARED_WORLDS_PLAN.md](SHARED_WORLDS_PLAN.md) (deferred).
 
@@ -99,3 +101,19 @@ Each payload is built from explicitly named fields. Never dump a whole document.
 Ratings, comments, paid listings, versioned listings, portraits/images,
 lorebook, tone and random tables in world payloads, and public (signed-out)
 browsing.
+
+## 8. Implementation status (2026-12-01)
+
+| Phase | State |
+|---|---|
+| M1 | Done: listings, sanitizers, routes, guards, character/template publish + import, `/packs/public` retired. |
+| M2 | Done: `neo4j_export_world_canon`, world payload builder/cleaner, `CanonKeeper.import_world_payload`, attestation. Round-trip test against an in-memory graph. |
+| M3 | Done: `/marketplace` page, Publish dialog, entry points (Forge world panel, Light RP character menu, template editor), sidebar. |
+| M4 | Done: `marketplace` stage in `scripts/live_tenancy_smoke.py` (hermetic test runs it with mongomock); docs. |
+
+Still open:
+
+- **Live verification:** run the smoke (all stages) and publish/import one real world against a stack with Neo4j. The export Cypher (`EXISTS {}` subqueries, the relationship match) is covered only by row-mapping tests.
+- A failed world import leaves the (partial) new world in the importer's account; there is no automatic rollback.
+- Imported worlds don't carry the source universe's genre/tone/description onto the new Universe node (the payload has them; `_create_setting` does not take them).
+- Out of scope as before: portraits, lorebook/tone/random tables in world payloads, ratings, versions.

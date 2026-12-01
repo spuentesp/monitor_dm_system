@@ -38,7 +38,7 @@ MONITOR's development is guided by 12 core Epics (EPIC 0–11).
 | **EPIC 7** — Human GM Assistant | `CF-1` to `CF-15` | CF-1…CF-15 implemented at code level on the web `/gm` surface (gap-plan wave G01–G10 shipped 2026-11-11/13; live pass 11/11 2026-11-06); **field validation pending — the G11 human table test has never run**; CF-10 audio live pass open |
 | **EPIC 8** — Planning & Meta-Narrative | `ST-1` to `ST-7` | Partially — story-state threading and plot hooks shipped; no full ST-coverage sweep in STATUS.md |
 | **EPIC 9** — Documentation | `DOC-1` | Implemented (DOC-1 spec/doc drift cleanup, 2026-11-11) |
-| **EPIC 10** — Multiverse Packs | `MP-1` to `MP-9` | Implemented (batch Merge/Export/Clone/Slice and universe forking shipped) |
+| **EPIC 10** — Multiverse Packs | `MP-1` to `MP-11` | Implemented (batch Merge/Export/Clone/Slice and universe forking shipped); marketplace MP-10/MP-11 code-complete 2026-12-01, live verification pending |
 | **EPIC 11** — System | `SYS-1` to `SYS-12` | Implemented |
 
 > Note: the per-use-case `status:` fields in `docs/use-cases/**/*.yml` were reconciled

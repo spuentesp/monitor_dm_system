@@ -1,0 +1,38 @@
+id: "MP-10"
+title: "Publish to the Marketplace"
+category: "packs"
+epic: 10
+priority: "medium"
+status: "in-progress"  # code + hermetic tests done 2026-12-01; live Neo4j run pending
+
+summary: |
+  A signed-in user publishes one of their worlds, standalone characters or
+  character templates as a frozen, sanitized listing that other users can
+  import. The listing is a copy taken at publish time; republishing replaces it.
+  Plan: docs/architecture/MARKETPLACE_PLAN.md.
+
+acceptance_criteria:
+  - "POST /api/marketplace/listings publishes a world, character or character template the caller owns; anything else is 404"
+  - "Payloads are built from allowlisted fields: no owner, universe, entity, document, job or storage ids; no GM notes"
+  - "World payloads carry setting canon only: no scene-backed facts, Events, retconned/proposed items, stories or sessions"
+  - "The per-user Conversatory world is never publishable"
+  - "Content backed by an ingested Source needs attest=true (422 otherwise); the attestation is stored on the listing"
+  - "Only the publisher can edit, republish, unlist or relist; only an admin can remove or restore"
+  - "Unit, route (two-user) and live-smoke tests cover the above"
+
+depends_on: ["MP-1"]
+blocks: ["MP-11"]
+
+implementation:
+  layer: 3
+  files:
+    create:
+      - "packages/data-layer/src/monitor_data/schemas/marketplace.py"
+      - "packages/data-layer/src/monitor_data/tools/mongodb_tools/marketplace.py"
+      - "packages/data-layer/src/monitor_data/interop/marketplace_payloads.py"
+      - "packages/data-layer/src/monitor_data/tools/neo4j_tools/world_export.py"
+      - "packages/ui/backend/src/monitor_ui/routers/marketplace.py"
+      - "packages/ui/frontend/src/components/marketplace/PublishDialog.tsx"
+    modify:
+      - "packages/ui/backend/src/monitor_ui/ownership.py"
+      - "packages/ui/backend/src/monitor_ui/routers/entities.py"

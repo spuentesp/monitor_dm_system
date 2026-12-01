@@ -55,6 +55,7 @@ STAGE_ORDER: tuple[str, ...] = (
     "invites_signup",
     "create_resources",
     "cross_tenant",
+    "marketplace",
     "forgot_probe",
     "email_reset",
     "admin_controls",
@@ -515,6 +516,72 @@ def stage_cross_tenant(ctx: SmokeContext, state: SmokeState, report: Report) -> 
     report.check("A's resources are unchanged after B's attempts", not diffs, "; ".join(diffs))
 
 
+def stage_marketplace(ctx: SmokeContext, state: SmokeState, report: Report) -> None:
+    """MP-10/MP-11: A publishes a character, B imports a copy; visibility and
+    publisher-only controls hold; an admin can take the listing down."""
+    a, b, admin = state.client_a, state.client_b, state.admin
+    cid = state.resources.get("character_id")
+    if a is None or b is None or not cid:
+        report.check(
+            "marketplace prerequisites", False, "invites_signup/create_resources incomplete"
+        )
+        return
+
+    published = a.post(
+        "/api/marketplace/listings",
+        json={"kind": "character", "source": cid, "summary": f"smoke {state.suffix}"},
+        headers=csrf_headers(a),
+    )
+    if not report.check("A publishes a character", published.status_code == 201, _brief(published)):
+        return
+    listing = published.json()
+    lid = listing["listing_id"]
+    report.check(
+        "listing hides the publisher's ids",
+        "owner_id" not in listing
+        and "source_ref" not in listing
+        and cid not in json.dumps(listing),
+        "listing body leaked an internal id",
+    )
+
+    browse = b.get("/api/marketplace/listings", params={"q": f"smoke {state.suffix}"})
+    report.check(
+        "B finds A's listing",
+        browse.status_code == 200
+        and any(item["listing_id"] == lid for item in browse.json()["listings"]),
+        _brief(browse),
+    )
+
+    imported = b.post(f"/api/marketplace/listings/{lid}/import", headers=csrf_headers(b))
+    if report.check("B imports a copy", imported.status_code == 201, _brief(imported)):
+        copy_id = imported.json()["created_id"]
+        report.check("the copy is a new character", copy_id != cid, f"copy id {copy_id}")
+        mine = b.get(f"/api/entities/characters/{copy_id}")
+        report.check("B can open the copy", mine.status_code == 200, _brief(mine))
+        theirs = a.get(f"/api/entities/characters/{copy_id}")
+        report.check("A cannot open B's copy", theirs.status_code == 404, _brief(theirs))
+
+    hijack = b.patch(
+        f"/api/marketplace/listings/{lid}", json={"title": "hijack"}, headers=csrf_headers(b)
+    )
+    report.check("B cannot edit A's listing", hijack.status_code == 403, _brief(hijack))
+
+    unlisted = a.post(f"/api/marketplace/listings/{lid}/unlist", headers=csrf_headers(a))
+    report.check("A unlists the listing", unlisted.status_code == 200, _brief(unlisted))
+    hidden = b.get(f"/api/marketplace/listings/{lid}")
+    report.check("an unlisted listing is hidden from B", hidden.status_code == 404, _brief(hidden))
+    relisted = a.post(f"/api/marketplace/listings/{lid}/relist", headers=csrf_headers(a))
+    report.check("A relists the listing", relisted.status_code == 200, _brief(relisted))
+
+    if admin is not None:
+        removed = admin.post(f"/api/marketplace/listings/{lid}/remove", headers=csrf_headers(admin))
+        report.check("admin removes the listing", removed.status_code == 200, _brief(removed))
+        gone = a.get(f"/api/marketplace/listings/{lid}")
+        report.check(
+            "a removed listing is hidden from its publisher", gone.status_code == 404, _brief(gone)
+        )
+
+
 def stage_forgot_probe(ctx: SmokeContext, state: SmokeState, report: Report) -> None:
     """Known and unknown logins get the identical 202 (and, with SMTP
     configured, the known login triggers A's single reset mail)."""
@@ -740,6 +807,7 @@ STAGES: dict[str, Callable[[SmokeContext, SmokeState, Report], None]] = {
     "invites_signup": stage_invites_signup,
     "create_resources": stage_create_resources,
     "cross_tenant": stage_cross_tenant,
+    "marketplace": stage_marketplace,
     "forgot_probe": stage_forgot_probe,
     "email_reset": stage_email_reset,
     "admin_controls": stage_admin_controls,

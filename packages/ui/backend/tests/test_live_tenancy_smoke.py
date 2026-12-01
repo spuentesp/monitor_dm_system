@@ -158,3 +158,60 @@ class TestHermeticSmokeStages:
         assert not any("no-invite-" in e for e in emails)
         assert not any("reuse-" in e for e in emails)
         assert len(fake_db.users) == 3  # admin + A + B
+
+
+class TestHermeticMarketplaceStage:
+    """MP-10/MP-11: the smoke's marketplace stage, with Mongo as mongomock.
+
+    The stage only needs A's standalone character (Mongo), so it runs here
+    with that character created through the real API instead of the
+    Neo4j-backed create_resources stage.
+    """
+
+    @pytest.fixture
+    def mongo(self, monkeypatch: pytest.MonkeyPatch):
+        import mongomock
+
+        import monitor_data.db.mongodb as mongodb_module
+        import monitor_data.tools.mongodb_tools.lorebook_tools as lorebook_mod
+        import monitor_data.tools.mongodb_tools.marketplace as market_mod
+        import monitor_ui.ownership as ownership_mod
+        from monitor_data.db.mongodb import MongoDBClient
+
+        client = mongomock.MongoClient()
+        holder = MongoDBClient()
+        holder._client = client
+        holder._db = client["monitor"]
+        holder._indexes_created = True
+        for module in (mongodb_module, lorebook_mod, market_mod):
+            monkeypatch.setattr(module, "get_mongodb_client", lambda: holder)
+        monkeypatch.setattr(ownership_mod, "_characters_collection", lambda: holder.get_collection("characters"))
+        monkeypatch.setattr(ownership_mod, "_universes_of_entities", lambda ids: {})
+        return holder
+
+    def test_marketplace_stage_passes(self, ctx: SmokeContext, mongo) -> None:
+        from scripts.live_tenancy_smoke import csrf_headers
+
+        state = new_state()
+        report = run_smoke(ctx, stages=["admin_login", "invites_signup"], state=state)
+        assert report.ok, report.failures
+        created = state.client_a.post(
+            "/api/entities/characters",
+            json={"name": "Smoke Mira", "description": "d", "gm_notes": "SECRET"},
+            headers=csrf_headers(state.client_a),
+        )
+        assert created.status_code == 201, created.text
+        state.resources["character_id"] = created.json()["id"]
+
+        report = run_smoke(ctx, stages=["marketplace"], state=state)
+
+        assert report.ok, report.failures
+        assert report.checks >= 12
+        copies = [d for d in mongo.get_collection("characters").find({"name": "Smoke Mira"})]
+        assert len(copies) == 2
+        assert "SECRET" not in str([c.get("gm_notes") for c in copies if c["id"] != state.resources["character_id"]])
+
+    def test_marketplace_stage_reports_missing_prerequisites(self, ctx: SmokeContext) -> None:
+        report = run_smoke(ctx, stages=["marketplace"])
+        assert not report.ok
+        assert any("marketplace prerequisites" in f for f in report.failures)

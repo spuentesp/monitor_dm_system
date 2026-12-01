@@ -1,0 +1,32 @@
+id: "MP-11"
+title: "Browse and Import from the Marketplace"
+category: "packs"
+epic: 10
+priority: "medium"
+status: "in-progress"  # code + hermetic tests done 2026-12-01; live Neo4j run pending
+
+summary: |
+  A signed-in user browses published listings (filter by kind, search, tags)
+  and imports one. The import is an independent copy owned by the importer:
+  a character or template through the existing creation paths, a world as a
+  new multiverse + universe whose canon CanonKeeper commits directly.
+
+acceptance_criteria:
+  - "GET /api/marketplace/listings returns published listings to any signed-in user; mine=true adds the caller's unlisted ones"
+  - "Unlisted listings are visible only to the publisher, removed ones only to admins; otherwise the generic 404"
+  - "POST /api/marketplace/listings/{id}/import creates a new object owned by the caller and never touches the publisher's source"
+  - "World import preserves entities (instance vs archetype, archetype links), facts and their entity links, axioms and relationships, including same-named entities"
+  - "Every imported canon node records imported_from_listing; CanonKeeper is the only Neo4j writer"
+  - "The /marketplace page browses, previews and imports; Publish is available from worlds, characters and templates"
+
+depends_on: ["MP-10"]
+blocks: []
+
+implementation:
+  layer: 3
+  files:
+    create:
+      - "packages/agents/src/monitor_agents/canonkeeper/world_import.py"
+      - "packages/ui/frontend/src/app/marketplace/page.tsx"
+    modify:
+      - "packages/agents/src/monitor_agents/canonkeeper/agent.py"

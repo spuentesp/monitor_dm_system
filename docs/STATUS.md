@@ -132,6 +132,20 @@ reset email, and `MONITOR_PROVIDER_KEY_ENCRYPTION_KEY` (unset → provider keys 
 plaintext). Known edge: a rewind landing on the start of a conversation does not reset the
 session's `conversation_active` fields.
 
+## Marketplace (MP-10, MP-11, 2026-12-01)
+
+Users publish worlds, standalone characters and character templates as frozen,
+sanitized listings; other signed-in users browse `/marketplace` and import their
+own copy. World imports become a new world committed by CanonKeeper. Content
+backed by ingested documents needs the publisher's attestation. Plan and status:
+[`MARKETPLACE_PLAN.md`](architecture/MARKETPLACE_PLAN.md). Code and hermetic tests
+are done; **not yet run against a live Neo4j**. The old `/api/ingest/packs/public`
+gallery was retired.
+
+Also fixed the same day: the frontend sent the CSRF header only on a few auth
+calls, so every other browser write would have been refused (403) on an
+auth-enabled deploy (`ded9d0d`).
+
 ## GM Assistant wave (2026-11-11)
 
 Four of the six remaining GM-assistant gaps shipped on

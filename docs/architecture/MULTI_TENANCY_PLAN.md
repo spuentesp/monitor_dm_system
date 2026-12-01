@@ -349,6 +349,12 @@ the last families this section had listed as HTTP-only:
   identically; only published artifacts surface; the public detail routes
   return the player-safe `PlayerArtifact` shape (no `owner_id`,
   `universe_id`, `source_fact_ids`, `session_id`, `published`).
+- **Marketplace listings (MP-10/MP-11) are the one cross-tenant read.**
+  A listing is a sanitized frozen copy, readable by every signed-in user when
+  published (`require_listing_visible`, the `listing_id` resolver); importing
+  copies it into a new object owned by the importer. The owner-only
+  resolvers for worlds, characters, templates and packs were not loosened. See
+  `MARKETPLACE_PLAN.md`.
 - **Not done (out of scope):** organizations and shared worlds, billing,
   multiplayer in one scene, row-level security in the databases.
 
