@@ -182,3 +182,17 @@ def test_import_count_increments() -> None:
 
     stored = mongodb_get_marketplace_listing(listing.listing_id)
     assert stored is not None and stored.import_count == 2
+
+
+def test_ingested_content_signal(mongo) -> None:
+    from monitor_data.tools.mongodb_tools.marketplace import mongodb_universe_has_ingested_content
+
+    plain, ingested, packed = (str(uuid4()) for _ in range(3))
+    db = mongo
+    db.get_collection("proposed_changes").insert_one({"universe_id": plain, "source": "scene:abc"})
+    db.get_collection("ingestion_jobs").insert_one({"universe_id": ingested})
+    db.get_collection("proposed_changes").insert_one({"universe_id": packed, "source": f"knowledge_pack:{uuid4()}"})
+
+    assert mongodb_universe_has_ingested_content(plain) is False
+    assert mongodb_universe_has_ingested_content(ingested) is True
+    assert mongodb_universe_has_ingested_content(packed) is True

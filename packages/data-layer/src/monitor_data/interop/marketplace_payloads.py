@@ -175,7 +175,9 @@ _MAX_FACTS = 5000
 _MAX_AXIOMS = 500
 _MAX_RELATIONSHIPS = 5000
 _MAX_PROPERTIES_JSON = 8000
-_EXPORTABLE_LEVELS = {CanonLevel.CANON.value, CanonLevel.RUMOR.value, CanonLevel.CHARACTER_BELIEF.value}
+# Committed items often carry ``proposed`` (see world_export); only these are excluded.
+_EXCLUDED_LEVELS = {CanonLevel.RETCONNED.value, CanonLevel.PLAYER_KNOWLEDGE.value}
+_KNOWN_LEVELS = {level.value for level in CanonLevel}
 
 # Property keys that name internal references rather than content.
 _INTERNAL_KEY = re.compile(
@@ -346,7 +348,7 @@ def clean_world_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if not ref or not name or ref in refs:
             continue
         level = str(entity.get("canon_level") or CanonLevel.CANON.value)
-        if level not in _EXPORTABLE_LEVELS:
+        if level in _EXCLUDED_LEVELS or level not in _KNOWN_LEVELS:
             continue
         is_archetype = bool(entity.get("is_archetype"))
         refs.add(ref)
@@ -377,7 +379,7 @@ def clean_world_payload(payload: dict[str, Any]) -> dict[str, Any]:
             continue
         statement = _text(fact.get("statement"), 2000)
         level = str(fact.get("canon_level") or CanonLevel.CANON.value)
-        if not statement or level not in _EXPORTABLE_LEVELS:
+        if not statement or level in _EXCLUDED_LEVELS or level not in _KNOWN_LEVELS:
             continue
         facts.append(
             {

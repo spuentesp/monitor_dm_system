@@ -213,6 +213,7 @@ class TestPublishAndImport:
         r = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": str(uuid4())})
         assert r.status_code == 404
 
+
 class TestListingControl:
     def test_only_the_publisher_edits_republishes_or_unlists(self, alice: TestClient, bob: TestClient) -> None:
         listing = _publish(alice, "character", _alice_character(alice)["id"])
@@ -297,16 +298,17 @@ def _world_export(*, sourced: bool = False) -> dict:
 def world_env(monkeypatch: pytest.MonkeyPatch, fake_db: FakePostgres):  # type: ignore[no-untyped-def]
     """Patch the Neo4j side: export, setting creation and the CanonKeeper import."""
     import monitor_data.tools.neo4j_tools.world_export as export_mod
-    import monitor_ui.routers.ingest_shared as ingest_shared_mod
+    import monitor_ui.routers.marketplace as marketplace_router
     from monitor_agents.canonkeeper.agent import CanonKeeper
 
-    state: dict = {"export": _world_export(), "exported": [], "imports": []}
+    state: dict = {"export": _world_export(), "exported": [], "imports": [], "settings": []}
 
     def fake_export(universe_id):  # type: ignore[no-untyped-def]
         state["exported"].append(str(universe_id))
         return state["export"]
 
-    def fake_create_setting(name, system_name, game_system_id=None):  # type: ignore[no-untyped-def]
+    def fake_create_setting(universe, name):  # type: ignore[no-untyped-def]
+        state["settings"].append({"universe": universe, "name": name})
         return uuid4(), uuid4()
 
     async def fake_import(self, payload, *, universe_id, listing_id):  # type: ignore[no-untyped-def]
@@ -314,7 +316,7 @@ def world_env(monkeypatch: pytest.MonkeyPatch, fake_db: FakePostgres):  # type: 
         return {"counts": {"entities": 1, "facts": 1, "axioms": 1, "relationships": 0}, "errors": [], "error_count": 0}
 
     monkeypatch.setattr(export_mod, "neo4j_export_world_canon", fake_export)
-    monkeypatch.setattr(ingest_shared_mod, "_create_setting", fake_create_setting)
+    monkeypatch.setattr(marketplace_router, "_create_imported_setting", fake_create_setting)
     monkeypatch.setattr(CanonKeeper, "import_world_payload", fake_import)
     return state
 
@@ -354,6 +356,9 @@ class TestWorldListings:
         assert str(new_world["owner_id"]) == _user_id(fake_db, "bob")
         assert world_env["imports"][0]["universe_id"] == body["created_id"]
         assert world_env["imports"][0]["listing_id"] == listing["listing_id"]
+        # The new world keeps the listing's metadata.
+        assert world_env["settings"][0]["universe"]["genre"] == "fantasy"
+        assert world_env["settings"][0]["name"] == "Ashfall"
         # Alice cannot reach Bob's copy.
         assert await fake_db.world_get_for_owner(body["created_id"], UUID(_user_id(fake_db, "alice"))) is None
 
@@ -387,3 +392,21 @@ class TestWorldListings:
         lid = listing["listing_id"]
         assert _post(alice, f"/api/marketplace/listings/{lid}/republish").status_code == 422
         assert _post(alice, f"/api/marketplace/listings/{lid}/republish", {"attest": True}).status_code == 200
+
+    async def test_ingestion_history_also_needs_attestation(self, alice: TestClient, fake_db, world_env, mongo) -> None:
+        """Not every commit path writes SUPPORTED_BY edges; an ingestion job on the world counts too."""
+        world_id = await _own_world(fake_db, "alice")
+        mongo.get_collection("ingestion_jobs").insert_one({"universe_id": world_id})
+
+        r = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": world_id})
+        assert r.status_code == 422 and "right to share" in r.json()["detail"]
+
+    async def test_oversized_world_is_refused(
+        self, alice: TestClient, fake_db, world_env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import monitor_ui.routers.marketplace as marketplace_router
+
+        monkeypatch.setattr(marketplace_router, "MAX_PAYLOAD_BYTES", 100)
+        world_id = await _own_world(fake_db, "alice")
+        r = _post(alice, "/api/marketplace/listings", {"kind": "world", "source": world_id})
+        assert r.status_code == 422 and "too large" in r.json()["detail"]

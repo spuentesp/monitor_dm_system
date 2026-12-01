@@ -107,7 +107,7 @@ browsing.
 | Phase | State |
 |---|---|
 | M1 | Done: listings, sanitizers, routes, guards, character/template publish + import, `/packs/public` retired. |
-| M2 | Done: `neo4j_export_world_canon`, world payload builder/cleaner, `CanonKeeper.import_world_payload`, attestation. Round-trip test against an in-memory graph. |
+| M2 | Done: `neo4j_export_world_canon` (excludes only retconned/player-meta — CanonKeeper commits many items as `proposed`), world payload builder/cleaner, `CanonKeeper.import_world_payload`, attestation (Source edges or ingestion history), 12 MB payload limit. Round-trip test against an in-memory graph that validates every call with the tools' own create schemas. |
 | M3 | Done: `/marketplace` page, Publish dialog, entry points (Forge world panel, Light RP character menu, template editor), sidebar. |
 | M4 | Done: `marketplace` stage in `scripts/live_tenancy_smoke.py` (hermetic test runs it with mongomock); docs. |
 
@@ -115,5 +115,5 @@ Still open:
 
 - **Live verification:** run the smoke (all stages) and publish/import one real world against a stack with Neo4j. The export Cypher (`EXISTS {}` subqueries, the relationship match) is covered only by row-mapping tests.
 - A failed world import leaves the (partial) new world in the importer's account; there is no automatic rollback.
-- Imported worlds don't carry the source universe's genre/tone/description onto the new Universe node (the payload has them; `_create_setting` does not take them).
-- Out of scope as before: portraits, lorebook/tone/random tables in world payloads, ratings, versions.
+- Browse responses load each listing's full payload to compute world counts; storing counts at publish time and projecting the payload out of list queries would make large catalogs cheaper.
+- Ingested-content detection is conservative (Source edges, ingestion jobs, or pack/ingestion proposals on the world). Worlds forked from an ingested world keep their ingestion records in prefixed collections, which the check does not read.- Out of scope as before: portraits, lorebook/tone/random tables in world payloads, ratings, versions.

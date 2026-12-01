@@ -61,4 +61,4 @@ def test_rows_are_mapped_and_provenance_is_detected(monkeypatch: pytest.MonkeyPa
     assert all(params["uid"] == uid for _, params in client.calls)
     fact_query = client.calls[2][0]
     assert "NOT f:Event" in fact_query and "SUPPORTED_BY]->(:Scene)" in fact_query
-    assert client.calls[1][1]["levels"] == ["canon", "rumor", "character_belief"]
+    assert client.calls[1][1]["excluded"] == ["retconned", "player_knowledge"]

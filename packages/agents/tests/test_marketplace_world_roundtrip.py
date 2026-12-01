@@ -15,6 +15,18 @@ import pytest
 
 from monitor_agents.canonkeeper.agent import CanonKeeper
 from monitor_data.interop.marketplace_payloads import WORLD_FORMAT, build_world_payload
+from monitor_data.schemas.entities import EntityCreate
+from monitor_data.schemas.facts import AxiomCreate, FactCreate
+from monitor_data.schemas.relationships import RelationshipCreate
+
+# The tools' own input schemas: a param dict the real tool would reject must
+# fail here too, not only "work" against the recorder.
+_SCHEMA_OF = {
+    "neo4j_create_entity": EntityCreate,
+    "neo4j_create_fact": FactCreate,
+    "neo4j_create_axiom": AxiomCreate,
+    "neo4j_create_relationship": RelationshipCreate,
+}
 
 OWNER = str(uuid4())
 SOURCE_DOC = str(uuid4())
@@ -64,8 +76,14 @@ def _export() -> dict[str, Any]:
                 "source_ids": [SOURCE_DOC],
             },
             {"id": str(uuid4()), "statement": "", "canon_level": "canon"},
+            # CanonKeeper commits pack lore with canon_level "proposed": still canon in Neo4j.
+            {"id": str(uuid4()), "statement": "The Order taxes the gate.", "canon_level": "proposed"},
+            {"id": str(uuid4()), "statement": "Players know the twist.", "canon_level": "player_knowledge"},
         ],
-        "axioms": [{"id": str(uuid4()), "statement": "Fire never dies here.", "domain": "physics"}],
+        "axioms": [
+            {"id": str(uuid4()), "statement": "Fire never dies here.", "domain": "physics"},
+            {"id": str(uuid4()), "statement": "Ash falls daily.", "domain": "physics", "canon_level": "proposed"},
+        ],
         "relationships": [
             {"type": "LOCATED_IN", "properties": {"created_at": "x"}, "from_id": GUARD_A, "to_id": TOWN},
             {"type": "MEMBER_OF", "properties": {"category": "membership"}, "from_id": GUARD_B, "to_id": ORDER},
@@ -90,6 +108,7 @@ class FakeGraph:
     async def call_tool(self, tool: str, arguments: dict[str, Any]) -> str:
         params = arguments["params"]
         self.calls.append(tool)
+        _SCHEMA_OF[tool](**params)  # raises like the real tool would
         if self.fail_on and params.get("name") == self.fail_on:
             return "Validation error: boom"
         new_id = str(uuid4())
@@ -131,7 +150,10 @@ def test_payload_drops_invalid_items() -> None:
     payload = build_world_payload(_export())
 
     assert "Forgotten" not in [e["name"] for e in payload["entities"]]  # retconned
-    assert len(payload["facts"]) == 1  # empty statement dropped
+    statements = [f["statement"] for f in payload["facts"]]
+    # empty statement and player-meta dropped; committed "proposed" lore kept
+    assert statements == ["The first guard watches the gate.", "The Order taxes the gate."]
+    assert len(payload["axioms"]) == 2
     types = sorted(r["type"] for r in payload["relationships"])
     assert types == ["LOCATED_IN", "MEMBER_OF"]  # unknown type and dangling end dropped
 
@@ -144,7 +166,7 @@ async def test_round_trip_preserves_the_world(keeper_and_graph: tuple[CanonKeepe
     outcome = await keeper.import_world_payload(payload, universe_id=universe_id, listing_id=LISTING)
 
     assert outcome["error_count"] == 0
-    assert outcome["counts"] == {"entities": 5, "facts": 1, "axioms": 1, "relationships": 2}
+    assert outcome["counts"] == {"entities": 5, "facts": 2, "axioms": 2, "relationships": 2}
     by_desc = {p["description"]: (eid, p) for eid, p in graph.entities.items()}
     human_id = next(eid for eid, p in graph.entities.items() if p["name"] == "Human")
 
@@ -170,8 +192,9 @@ async def test_round_trip_preserves_the_world(keeper_and_graph: tuple[CanonKeepe
     # Facts link to the new ids; axioms arrive as canon.
     assert graph.facts[0]["entity_ids"] == [gate_id, town_id]
     assert graph.facts[0]["properties"] == {"imported_from_listing": LISTING}
-    assert graph.axioms[0]["statement"] == "Fire never dies here."
-    assert graph.axioms[0]["canon_level"] == "canon"
+    assert [a["statement"] for a in graph.axioms] == ["Fire never dies here.", "Ash falls daily."]
+    assert all(a["canon_level"] == "canon" for a in graph.axioms)
+    assert graph.facts[1]["canon_level"] == "proposed"
 
 
 async def test_one_failed_entity_does_not_abort_the_import(monkeypatch: pytest.MonkeyPatch) -> None:

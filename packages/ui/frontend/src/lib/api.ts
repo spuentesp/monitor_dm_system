@@ -88,7 +88,12 @@ export async function req<T>(
   try {
     const res = await fetch(url, {
       ...fetchOpts,
-      headers: { "Content-Type": "application/json", ...csrfHeaderFor(fetchOpts.method), ...fetchOpts.headers },
+      // A FormData body sets its own multipart boundary; forcing JSON would break it.
+      headers: {
+        ...(fetchOpts.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+        ...csrfHeaderFor(fetchOpts.method),
+        ...fetchOpts.headers,
+      },
       signal: controller.signal,
     });
     if (!res.ok) {

@@ -184,3 +184,23 @@ def mongodb_set_marketplace_listing_status(
 def mongodb_increment_marketplace_import_count(listing_id: UUID | str) -> None:
     """Count one import. Any signed-in importer may trigger it."""
     _collection().update_one({"listing_id": str(listing_id)}, {"$inc": {"import_count": 1}})
+
+
+def mongodb_universe_has_ingested_content(universe_id: UUID | str) -> bool:
+    """True when anything ingested may have reached this universe's canon (MP-10).
+
+    A second signal beside Neo4j ``SUPPORTED_BY -> Source`` edges, which not
+    every commit path writes (entities, for one): an ingestion job targeting
+    the universe, or a proposal for it that came from an ingestion job or a
+    knowledge pack. Conservative on purpose — a hand-made pack also counts,
+    which only means the publisher is asked to attest.
+    """
+    uid = str(universe_id)
+    db = get_mongodb_client()
+    if db.get_collection("ingestion_jobs").find_one({"universe_id": uid}, {"_id": 1}) is not None:
+        return True
+    proposal = db.get_collection("proposed_changes").find_one(
+        {"universe_id": uid, "source": {"$regex": "^(ingestion_job|knowledge_pack):"}},
+        {"_id": 1},
+    )
+    return proposal is not None

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { authApi, characterTemplatesApi, csrfHeaderFor, entitiesApi, marketplaceApi } from "./api";
+import { authApi, characterTemplatesApi, csrfHeaderFor, entitiesApi, marketplaceApi, req } from "./api";
 
 // With auth enabled the backend rejects every cookie-authenticated write whose
 // X-CSRF-Token header does not match the monitor_csrf cookie. Every write path
@@ -70,5 +70,13 @@ describe("CSRF header on writes", () => {
     const fetchMock = mockFetch({ id: "c1", name: "Mira" });
     await entitiesApi.importCharacterCard(new File(["{}"], "card.json"));
     expect(headersOf(fetchMock)["X-CSRF-Token"]).toBe("tok123");
+  });
+
+  it("does not force a JSON content type on FormData bodies sent through req()", async () => {
+    const fetchMock = mockFetch({ ok: true });
+    await req("/anything", { method: "POST", body: new FormData() });
+    const headers = headersOf(fetchMock);
+    expect(headers["Content-Type"]).toBeUndefined();
+    expect(headers["X-CSRF-Token"]).toBe("tok123");
   });
 });

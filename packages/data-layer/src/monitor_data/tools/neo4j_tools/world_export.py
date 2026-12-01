@@ -10,7 +10,10 @@ only:
 - facts attached directly to the universe (``HAS_FACT``) and **not** backed by
   a scene — facts recorded during play sessions stay private;
 - no Events (they are play history);
-- nothing retconned, proposed or player-meta (``player_knowledge``).
+- nothing retconned or player-meta (``player_knowledge``). Other levels stay:
+  CanonKeeper commits many items (pack axioms, lore facts, relationships)
+  with ``canon_level: proposed``, so a node's presence in Neo4j — not its
+  level — is what makes it committed.
 
 It also reports whether any exported node is backed by a ``Source`` (an
 ingested document), which the marketplace uses to require an attestation.
@@ -25,7 +28,7 @@ from uuid import UUID
 
 from monitor_data.db.neo4j import get_neo4j_client
 
-_EXPORTABLE_LEVELS = ["canon", "rumor", "character_belief"]
+_EXCLUDED_LEVELS = ["retconned", "player_knowledge"]
 
 
 def _native(record: dict[str, Any]) -> dict[str, Any]:
@@ -61,12 +64,12 @@ def neo4j_export_world_canon(universe_id: UUID | str) -> dict[str, Any]:
     entity_rows = client.execute_read(
         """
         MATCH (u:Universe {id: $uid})-[:HAS_ENTITY]->(e:Entity)
-        WHERE coalesce(e.canon_level, 'canon') IN $levels
+        WHERE NOT coalesce(e.canon_level, 'canon') IN $excluded
         OPTIONAL MATCH (e)-[:DERIVES_FROM]->(a:Entity)
         RETURN e AS e, a.id AS archetype_id,
                EXISTS { MATCH (e)-[:SUPPORTED_BY]->(:Source) } AS sourced
         """,
-        {"uid": uid, "levels": _EXPORTABLE_LEVELS},
+        {"uid": uid, "excluded": _EXCLUDED_LEVELS},
     )
     entities = []
     sourced = False
@@ -80,13 +83,13 @@ def neo4j_export_world_canon(universe_id: UUID | str) -> dict[str, Any]:
         """
         MATCH (u:Universe {id: $uid})-[:HAS_FACT]->(f:Fact)
         WHERE NOT f:Event
-          AND coalesce(f.canon_level, 'canon') IN $levels
+          AND NOT coalesce(f.canon_level, 'canon') IN $excluded
           AND NOT EXISTS { MATCH (f)-[:SUPPORTED_BY]->(:Scene) }
         OPTIONAL MATCH (f)-[:INVOLVES]->(e:Entity)
         RETURN f AS f, collect(DISTINCT e.id) AS entity_ids,
                EXISTS { MATCH (f)-[:SUPPORTED_BY]->(:Source) } AS sourced
         """,
-        {"uid": uid, "levels": _EXPORTABLE_LEVELS},
+        {"uid": uid, "excluded": _EXCLUDED_LEVELS},
     )
     facts = []
     for row in fact_rows:
@@ -98,10 +101,10 @@ def neo4j_export_world_canon(universe_id: UUID | str) -> dict[str, Any]:
     axiom_rows = client.execute_read(
         """
         MATCH (u:Universe {id: $uid})-[:HAS_AXIOM]->(a:Axiom)
-        WHERE coalesce(a.canon_level, 'canon') IN $levels
+        WHERE NOT coalesce(a.canon_level, 'canon') IN $excluded
         RETURN a AS a, EXISTS { MATCH (a)-[:SUPPORTED_BY]->(:Source) } AS sourced
         """,
-        {"uid": uid, "levels": _EXPORTABLE_LEVELS},
+        {"uid": uid, "excluded": _EXCLUDED_LEVELS},
     )
     axioms = []
     for row in axiom_rows:

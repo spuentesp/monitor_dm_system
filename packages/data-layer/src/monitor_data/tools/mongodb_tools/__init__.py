@@ -331,6 +331,7 @@ from monitor_data.tools.mongodb_tools.marketplace import (
     mongodb_list_marketplace_listings,
     mongodb_republish_marketplace_listing,
     mongodb_set_marketplace_listing_status,
+    mongodb_universe_has_ingested_content,
     mongodb_update_marketplace_listing,
 )
 
@@ -530,6 +531,7 @@ __all__ = [
     "mongodb_republish_marketplace_listing",
     "mongodb_set_marketplace_listing_status",
     "mongodb_update_marketplace_listing",
+    "mongodb_universe_has_ingested_content",
     # Proposals
     "_convert_proposed_change_doc_to_response",
     "mongodb_create_proposed_change",

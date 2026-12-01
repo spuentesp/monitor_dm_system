@@ -19,6 +19,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -184,11 +185,26 @@ async def _build_payload(kind: ListingKind, source: str, principal: Principal, d
         payload = build_world_payload(export)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND) from None
-    return _Built(
-        payload=payload,
-        contains_ingested=bool(export.get("has_source_provenance")),
-        default_title=payload["universe"]["name"],
+    from monitor_data.tools.mongodb_tools.marketplace import mongodb_universe_has_ingested_content
+
+    ingested = bool(export.get("has_source_provenance")) or await asyncio.to_thread(
+        mongodb_universe_has_ingested_content, source
     )
+    return _Built(payload=payload, contains_ingested=ingested, default_title=payload["universe"]["name"])
+
+
+#: Mongo documents max out at 16 MB; leave room for the listing's own fields.
+MAX_PAYLOAD_BYTES = 12 * 1024 * 1024
+
+
+def _check_size(built: _Built) -> None:
+    size = len(json.dumps(built.payload, default=str).encode("utf-8"))
+    if size > MAX_PAYLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"This is too large to publish ({size // (1024 * 1024)} MB; the limit is "
+            f"{MAX_PAYLOAD_BYTES // (1024 * 1024)} MB).",
+        )
 
 
 def _attestation(built: _Built, attest: bool, principal: Principal) -> Attestation | None:
@@ -278,6 +294,7 @@ async def publish_listing(
 ) -> ListingDetailView:
     """Publish a frozen copy of one of the caller's characters or templates (MP-10)."""
     built = await _build_payload(body.kind, body.source, principal, db)
+    _check_size(built)
     attestation = _attestation(built, body.attest, principal)
     listing = mongodb_create_marketplace_listing(
         MarketplaceListingCreate(
@@ -341,6 +358,7 @@ async def republish_listing(
                 detail="The original no longer exists, so this listing cannot be republished.",
             ) from None
         raise
+    _check_size(built)
     attestation = _attestation(built, body.attest, principal)
     updated = mongodb_republish_marketplace_listing(
         listing.listing_id,
@@ -453,11 +471,11 @@ async def _import_world(listing: MarketplaceListing, principal: Principal, db: P
     """Create a new multiverse + universe owned by the caller and commit the payload into it."""
     from monitor_agents.canonkeeper.agent import CanonKeeper
 
-    from monitor_ui.routers.ingest_shared import _create_setting, register_setting_owner
+    from monitor_ui.routers.ingest_shared import register_setting_owner
 
     world = clean_world_payload(listing.payload)
     name = world["universe"]["name"] or listing.title
-    multiverse_id, universe_id = await asyncio.to_thread(_create_setting, name, name)
+    multiverse_id, universe_id = await asyncio.to_thread(_create_imported_setting, world["universe"], name)
     await register_setting_owner(db, principal, multiverse_id, universe_id, name)
     outcome = await CanonKeeper().import_world_payload(world, universe_id=universe_id, listing_id=listing.listing_id)
     return ImportResult(
@@ -467,3 +485,44 @@ async def _import_world(listing: MarketplaceListing, principal: Principal, db: P
         counts=outcome["counts"],
         error_count=outcome["error_count"],
     )
+
+
+def _create_imported_setting(universe: dict[str, Any], name: str) -> tuple[UUID, UUID]:
+    """A new multiverse + universe for an imported world.
+
+    Unlike the ingestion helper, the result is an ordinary world (not a
+    template) and keeps the listing's description, genre, tone and tech level.
+    """
+    from monitor_data.schemas.universe import MultiverseCreate, UniverseCreate
+    from monitor_data.tools.neo4j_tools import (
+        neo4j_create_multiverse,
+        neo4j_create_universe,
+        neo4j_ensure_omniverse,
+    )
+
+    omni = neo4j_ensure_omniverse()
+    multiverse = neo4j_create_multiverse(
+        MultiverseCreate(
+            omniverse_id=UUID(omni["omniverse_id"]),
+            name=name,
+            system_name=name,
+            description="Imported from the marketplace.",
+            is_template=False,
+            source_document_id=None,
+            parent_multiverse_id=None,
+        )
+    )
+    created = neo4j_create_universe(
+        UniverseCreate(
+            multiverse_id=multiverse.id,
+            name=name,
+            description=universe.get("description") or "",
+            genre=universe.get("genre") or None,
+            tone=universe.get("tone") or None,
+            tech_level=universe.get("tech_level") or None,
+            parent_universe_id=None,
+            is_template=False,
+            default_game_system_id=None,
+        )
+    )
+    return multiverse.id, created.id
