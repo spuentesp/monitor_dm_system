@@ -24,6 +24,7 @@ per-route wiring.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import secrets
 import time
 from collections import deque
@@ -154,10 +155,29 @@ def get_signup_limiter(settings: UISettings) -> RateLimiter:
     return _signup_limiter
 
 
+def _is_trusted_proxy(host: str, trusted: list[str]) -> bool:
+    """True when ``host`` matches a trusted entry: an exact IP or a CIDR range.
+
+    CIDR support exists for platforms whose proxy addresses are not fixed, such
+    as Fly.io's private network (``fdaa::/16``) (SYS-5).
+    """
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host in trusted
+    for entry in trusted:
+        try:
+            if address in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def client_ip(request: Request, settings: UISettings) -> str:
     """Client IP, honoring X-Forwarded-For only from configured trusted proxies."""
     host = request.client.host if request.client else "unknown"
-    if host in settings.trusted_proxies_list:
+    if _is_trusted_proxy(host, settings.trusted_proxies_list):
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
             return forwarded.split(",")[0].strip()
