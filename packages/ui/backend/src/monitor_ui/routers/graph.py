@@ -199,6 +199,8 @@ async def get_world_graph(
                     "kind": "multiverse",
                     # reason: `mv_obj` is typed as `object` because `_tier_layout` returns `list[tuple[object, float, float]]`; the runtime value is MultiverseResponse (has `.system_name: str`), but the unparameterized return strips that
                     "subtitle": mv_obj.system_name or None,  # type: ignore
+                    # reason: same `object`-typed tuple element as above; the runtime value is a MultiverseResponse
+                    "description": getattr(mv_obj, "description", None) or None,
                 },
             }
         )
@@ -229,6 +231,8 @@ async def get_world_graph(
                         "kind": "universe",
                         # reason: `u_obj` is typed as `object` because `_tier_layout` returns `list[tuple[object, float, float]]`; the runtime value is UniverseResponse (has `.genre: str | None`), but the unparameterized return strips that
                         "subtitle": u_obj.genre or None,  # type: ignore
+                        # reason: same `object`-typed tuple element as above; the runtime value is a UniverseResponse
+                        "description": getattr(u_obj, "description", None) or None,
                         # reason: `u_obj` is typed as `object` because `_tier_layout` returns `list[tuple[object, float, float]]`; the runtime value is UniverseResponse (has `.canon_level: CanonLevel`), but the unparameterized return strips that
                         "tags": [u_obj.canon_level.value] if u_obj.canon_level else [],  # type: ignore
                     },
@@ -354,7 +358,7 @@ async def get_universe_graph(
     try:
         await require_universe_owner(db, principal, universe_id)
         # ── Load universe ───────────────────────────────────────
-        universe_filter = UniverseFilter(id=universe_id, limit=1)
+        universe_filter = UniverseFilter(ids=[universe_id], limit=1)
         universes = neo4j_list_universes(universe_filter)
         if not universes:
             return {
@@ -500,19 +504,27 @@ async def get_entity_ego_graph(
     """
     try:
         await require_universe_owner(db, principal, universe_id)
-        # Load the central entity
-        entity_filter = EntityFilter(id=entity_id, universe_id=universe_id, limit=1)
-        entities_r = neo4j_list_entities(entity_filter)
-        central = entities_r.entities[0] if entities_r.entities else None
-        if not central:
+        # Load the central entity by id (EntityFilter has no id field: filtering
+        # on one silently returned the universe's first entity instead).
+        central = neo4j_get_entity(entity_id)
+        if central is None or str(central.universe_id) != str(universe_id):
             return {
                 "nodes": [],
                 "edges": [],
                 "error": f"Entity {entity_id} not found in universe {universe_id}",
             }
 
-        # Load all relationships in this universe
-        rels_r = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=1000))
+        # RelationshipFilter has no universe field either, so the list spans
+        # every universe: keep only edges between this universe's entities.
+        in_universe = {
+            str(e.id) for e in neo4j_list_entities(EntityFilter(universe_id=universe_id, limit=1000)).entities
+        }
+        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1000))
+        rels_r.relationships = [
+            r
+            for r in rels_r.relationships
+            if str(r.from_entity_id) in in_universe and str(r.to_entity_id) in in_universe
+        ]
 
     except HTTPException:
         raise

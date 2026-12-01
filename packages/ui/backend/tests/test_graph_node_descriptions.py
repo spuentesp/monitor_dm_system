@@ -1,0 +1,119 @@
+"""Usability test 2026-12-01: the graph inspector said "No description." for
+a universe that has one, because /api/graph/world never sent it for the
+multiverse and universe nodes (only for entities)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+import monitor_ui.routers.graph as graph_mod
+from monitor_ui.main import app
+
+pytestmark = pytest.mark.usefixtures("local_auth_mode")
+
+
+def test_world_graph_nodes_carry_descriptions(monkeypatch: pytest.MonkeyPatch):
+    mv = SimpleNamespace(id=uuid4(), name="Saltmarsh", system_name="Custom", description="A tidal setting")
+    uni = SimpleNamespace(
+        id=uuid4(),
+        multiverse_id=mv.id,
+        name="Saltmarsh",
+        genre="Mystery",
+        canon_level=None,
+        description="Smugglers bribe the tide",
+    )
+    blank = SimpleNamespace(id=uuid4(), name="Bare", system_name=None, description="")
+    monkeypatch.setattr(graph_mod, "neo4j_ensure_omniverse", lambda: None)
+    monkeypatch.setattr(graph_mod, "neo4j_list_multiverses", lambda ids=None: [mv, blank])
+    monkeypatch.setattr(graph_mod, "neo4j_list_universes", lambda f: [uni])
+    monkeypatch.setattr(graph_mod, "neo4j_list_entities", lambda f: SimpleNamespace(entities=[]))
+    monkeypatch.setattr(graph_mod, "neo4j_list_relationships", lambda f: SimpleNamespace(relationships=[]))
+
+    r = TestClient(app).get("/api/graph/world")
+
+    assert r.status_code == 200, r.text
+    assert "error" not in r.json(), r.json()
+    by_id = {n["id"]: n["data"] for n in r.json()["nodes"]}
+    assert by_id[str(uni.id)]["description"] == "Smugglers bribe the tide"
+    assert by_id[str(mv.id)]["description"] == "A tidal setting"
+
+
+def test_universe_graph_asks_for_the_requested_universe(monkeypatch: pytest.MonkeyPatch):
+    """The route built UniverseFilter(id=...) — not a field, so pydantic dropped
+    it and the query returned the first universe in the database: the Explorer
+    showed another universe's name as the root (in a shared database, possibly
+    someone else's). The filter must carry the id, and the root must be that
+    universe."""
+    from monitor_data.schemas.universe import UniverseFilter
+
+    wanted = SimpleNamespace(id=uuid4(), name="Wanted", genre="Mystery", canon_level=None)
+    other = SimpleNamespace(id=uuid4(), name="Somebody Else's", genre="Horror", canon_level=None)
+
+    def fake_list_universes(f: UniverseFilter):
+        pool = [other, wanted]  # the other one sorts first, as in a shared database
+        if f.ids is not None:
+            pool = [u for u in pool if u.id in f.ids]
+        return pool[: f.limit]
+
+    monkeypatch.setattr(graph_mod, "neo4j_list_universes", fake_list_universes)
+    monkeypatch.setattr(graph_mod, "neo4j_list_entities", lambda f: SimpleNamespace(entities=[]))
+    monkeypatch.setattr(graph_mod, "neo4j_list_relationships", lambda f: SimpleNamespace(relationships=[]))
+
+    r = TestClient(app).get(f"/api/graph/universes/{wanted.id}/graph")
+
+    assert r.status_code == 200, r.text
+    assert "error" not in r.json(), r.json()
+    root = r.json()["nodes"][0]
+    assert root["id"] == str(wanted.id) and root["data"]["label"] == "Wanted"
+    assert "Somebody Else's" not in r.text
+
+
+def _entity(universe_id, name):
+    return SimpleNamespace(
+        id=uuid4(),
+        universe_id=universe_id,
+        name=name,
+        entity_type="character",
+        is_archetype=False,
+        description=f"{name} description",
+        state_tags=[],
+    )
+
+
+def test_ego_graph_centres_on_the_requested_entity_and_stays_in_its_universe(monkeypatch: pytest.MonkeyPatch):
+    """The route filtered with EntityFilter(id=...) and RelationshipFilter(universe_id=...),
+    neither of which is a field: it centred on the universe's *first* entity and
+    walked relationships from every universe."""
+    uid = uuid4()
+    first = _entity(uid, "First")
+    wanted = _entity(uid, "Wanted")
+    friend = _entity(uid, "Friend")
+    foreign = _entity(uuid4(), "Foreign")
+    by_id = {e.id: e for e in (first, wanted, friend, foreign)}
+
+    def rel(a, b, n):
+        return SimpleNamespace(
+            relationship_id=n, from_entity_id=a.id, to_entity_id=b.id, rel_type="KNOWS", category=None, tags=[]
+        )
+
+    rels = [rel(wanted, friend, 1), rel(wanted, foreign, 2)]  # the second crosses universes
+    monkeypatch.setattr(graph_mod, "neo4j_get_entity", lambda eid: by_id.get(eid))
+    monkeypatch.setattr(graph_mod, "neo4j_list_entities", lambda f: SimpleNamespace(entities=[first, wanted, friend]))
+    monkeypatch.setattr(graph_mod, "neo4j_list_relationships", lambda f: SimpleNamespace(relationships=rels))
+
+    r = TestClient(app).get(f"/api/graph/universes/{uid}/graph/entity/{wanted.id}", params={"depth": 2})
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "error" not in body, body
+    labels = {n["data"]["label"] for n in body["nodes"]}
+    assert labels == {"Wanted", "Friend"}  # centred on Wanted; not First; never Foreign
+    assert body["nodes"][0]["id"] == str(wanted.id)
+
+    # An entity that lives in another universe is not found through this one.
+    r = TestClient(app).get(f"/api/graph/universes/{uid}/graph/entity/{foreign.id}")
+    assert r.json()["nodes"] == [] and "not found" in r.json()["error"]
