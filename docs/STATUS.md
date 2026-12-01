@@ -159,6 +159,44 @@ Also fixed the same day: the frontend sent the CSRF header only on a few auth
 calls, so every other browser write would have been refused (403) on an
 auth-enabled deploy (`ded9d0d`).
 
+## Usability test and tenancy audit (2026-12-01)
+
+Two users (a builder and an importer) used the app in a real browser on a local
+auth-on stack, deciding each step from the screen. It found, and this branch
+fixes:
+
+- **Cross-tenant leaks.** The Entities tab listed other users' entities and
+  opened their private profiles; `POST /entities/entities` and `/batch` created
+  entities in another user's universe (the router guard read only path and
+  query ids, and the entity tools never asserted ownership); the portrait and
+  scene routes, `/entities/generate`, `/ingest/packs/merge` and
+  `/ingest/proposals/batch` took another user's character, conversation, pack
+  or proposal; `/ingest/kgs` listed every user's packs; the Explorer rooted the
+  graph at the first universe in the database. `resource_route_guard` now also
+  checks ids in a JSON body, the entity tools assert ownership when an owner is
+  bound, and `tests/test_no_ignored_model_kwargs.py` fails on any data-layer
+  model built with a keyword that is not a field (pydantic ignores it silently).
+  The live smoke now creates a world entity and probes these routes (56/56).
+- **Blockers.** A blank world needed a description the forms call optional
+  (silent 503/404); batch delete returned 500 for everyone.
+- **Honesty.** Non-admins saw a red "Offline" and "Health unreachable".
+  Internal labels (Q-11, P-18) removed from user screens.
+
+Decisions and known limits:
+
+- `/change-log` (the History page) is **operator-only**. Entries carry no owner
+  or universe, so a per-user view cannot be filtered before pagination. Per-user
+  history needs a `universe_id` on entries and a backfill.
+- Game-system create, edit and delete are admin-only (systems are shared and
+  ownerless); there was no create button for regular users.
+- `/modes/active` keeps one process-wide value: one user's change applies to
+  everyone.
+- The world, universe and ego graphs fetch up to 1000 relationships across all
+  universes and filter afterwards; past 1000 relationships in a shared database
+  a user's edges would drop. Ownership should filter before the limit.
+- Not covered: play (needs an AI provider), and imported worlds do not yet show
+  where they came from.
+
 ## GM Assistant wave (2026-11-11)
 
 Four of the six remaining GM-assistant gaps shipped on

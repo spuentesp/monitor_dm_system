@@ -439,6 +439,38 @@ def stage_cross_tenant(ctx: SmokeContext, state: SmokeState, report: Report) -> 
         ("entities in A's universe", "GET", f"/api/entities/npcs?universe_id={uid}", {}),
         ("universe graph", "GET", f"/api/graph/universes/{uid}/graph", {}),
         ("entity ego graph", "GET", f"/api/graph/universes/{uid}/graph/entity/{nid}", {}),
+        # Writes name the universe in a JSON body, where the path/query guard
+        # cannot see it: B created entities in A's universe until 2026-12-01.
+        (
+            "entity create in A's universe",
+            "POST",
+            "/api/entities/entities",
+            {"json": {"universe_id": uid, "name": "intruder", "entity_type": "character"}},
+        ),
+        (
+            "entity batch create in A's universe",
+            "POST",
+            "/api/entities/entities/batch",
+            {
+                "json": {
+                    "universe_id": uid,
+                    "entities": [{"universe_id": uid, "name": "intruder", "entity_type": "character"}],
+                }
+            },
+        ),
+        (
+            "entity batch update of A's entity",
+            "PATCH",
+            "/api/entities/entities/batch",
+            {"json": {"updates": [{"entity_id": nid, "update": {"name": "hijack"}}]}},
+        ),
+        (
+            "entity batch delete of A's entity",
+            "DELETE",
+            "/api/entities/entities/batch",
+            {"json": {"entity_ids": [nid], "force": True}},
+        ),
+        ("canon change log (operator-only)", "GET", "/api/change-log", {}),
     ]
     rejected: list[str] = []
     for label, method, path, kwargs in probes:
@@ -540,6 +572,14 @@ def stage_cross_tenant(ctx: SmokeContext, state: SmokeState, report: Report) -> 
     response = a.get(f"/api/gm/notes/{uid}", headers=csrf_headers(a))
     if response.status_code != 200 or response.json().get("content") != res.get("note_content"):
         diffs.append(f"GM note read-back: {_brief(response)}")
+    nid = res.get("entity_id")
+    if nid:
+        listed = a.get("/api/entities/npcs", params={"universe_id": uid, "limit": 100}, headers=csrf_headers(a))
+        names = [i["name"] for i in listed.json().get("items", [])] if listed.status_code == 200 else []
+        if res.get("entity_name") not in names:
+            diffs.append("A's world entity missing or renamed")
+        if "intruder" in names:
+            diffs.append("B created an entity in A's universe")
     report.check("A's resources are unchanged after B's attempts", not diffs, "; ".join(diffs))
 
 
