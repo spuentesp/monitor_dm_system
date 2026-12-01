@@ -1,4 +1,4 @@
-import type { ActiveMode, AlertConfig, BatchVerdictResponse, CanonQueue, ChangeLogListResponse, CharacterTemplate, CharacterTemplateCreate, CharacterTemplateListResponse, DatabaseStatus, HeldClaim, IngestJob, IngestJobReview, JobsHealthResponse, KnowledgePack, LLMConnection, LLMTaskAttempt, Message, ModeConfig, Multiverse, NodeAssignment, EntityDetail, EntityRelationship, NPCDetail, NPCProfile, NPCProfileUpsert, OntologyAxiom, OntologyEvent, OntologyFact, PaginatedNPCs, PerformanceAlert, PerformanceOverview, PerformanceReport, ProposalItem, PromptModuleDetail, PromptModuleSummary, PromptTestResult, RPGSystem, RewindResult, SceneReview, Session, SessionLogEntryPatchResponse, SessionLogEntryRestoreResponse, SessionLogEntryStrikeResponse, SlowQuery, Source, Character, StandaloneCharacter, CharacterExpandResult, CharacterCardDraft, CharacterVersion, ConversationStart, CharacterReply, CharacterConversation, ChatSessionState, PlaytestBenchmark, TestResult, Universe, VerdictItem, VerdictByFilterRequest, VerdictByFilterResponse, WorldGraph, WorldGraphFilter, SemanticSearchResponse, ToneProfile, ToneLibrary, TagCategory, PromptCollection, PromptCollectionListResponse, PromptCollectionVersion, PromptCollectionVersionListResponse, TagDefinition, BinaryAsset, StoryResponse, StorySummary, StoryThread, SceneSummary, SceneTurn, ArcRecap, ArcRecapDetail, PlotHook, Contradiction, CaptureInsight, SessionPrep, WrapUpDigest, Handout, PlayerShareView, ShareArtifactType, ShareLink, SharePublishResult, SharedArtifact, EntityTemplate, EntityTemplateListResponse, InstantiateTemplateResponse, RandomTable, RandomTableListResponse, RollResult, WorldSnapshot, SnapshotComparison, WorldCoverage, LorebookScanConfig, GeneratedAsset, GeneratedAssetListFilter, AssetApprovalRequest, AssetRejectRequest, PortraitResponse, SceneResponse, TriggerSource, VisualIdentity, VisualIdentityStatus, VisualIdentityUpdate, ImageGenerationSettings } from "./types";
+import type { ActiveMode, AlertConfig, BatchVerdictResponse, CanonQueue, ChangeLogListResponse, CharacterTemplate, CharacterTemplateCreate, CharacterTemplateListResponse, DatabaseStatus, HeldClaim, IngestJob, IngestJobReview, JobsHealthResponse, KnowledgePack, LLMConnection, LLMTaskAttempt, Message, ModeConfig, Multiverse, NodeAssignment, EntityDetail, EntityRelationship, NPCDetail, NPCProfile, NPCProfileUpsert, OntologyAxiom, OntologyEvent, OntologyFact, PaginatedNPCs, PerformanceAlert, PerformanceOverview, PerformanceReport, ProposalItem, PromptModuleDetail, PromptModuleSummary, PromptTestResult, RPGSystem, RewindResult, SceneReview, Session, SessionLogEntryPatchResponse, SessionLogEntryRestoreResponse, SessionLogEntryStrikeResponse, SlowQuery, Source, Character, StandaloneCharacter, CharacterExpandResult, CharacterCardDraft, CharacterVersion, ConversationStart, CharacterReply, CharacterConversation, ChatSessionState, PlaytestBenchmark, TestResult, Universe, VerdictItem, VerdictByFilterRequest, VerdictByFilterResponse, WorldGraph, WorldGraphFilter, SemanticSearchResponse, ToneProfile, ToneLibrary, TagCategory, PromptCollection, PromptCollectionListResponse, PromptCollectionVersion, PromptCollectionVersionListResponse, TagDefinition, BinaryAsset, StoryResponse, StorySummary, StoryThread, SceneSummary, SceneTurn, ArcRecap, ArcRecapDetail, PlotHook, Contradiction, CaptureInsight, SessionPrep, WrapUpDigest, Handout, PlayerShareView, ShareArtifactType, ShareLink, SharePublishResult, SharedArtifact, EntityTemplate, EntityTemplateListResponse, InstantiateTemplateResponse, RandomTable, RandomTableListResponse, RollResult, WorldSnapshot, SnapshotComparison, WorldCoverage, LorebookScanConfig, GeneratedAsset, GeneratedAssetListFilter, AssetApprovalRequest, AssetRejectRequest, PortraitResponse, SceneResponse, TriggerSource, VisualIdentity, VisualIdentityStatus, VisualIdentityUpdate, ImageGenerationSettings, ListingKind, MarketplaceImportResult, MarketplaceListingDetail, MarketplaceListingPage, MarketplacePublishRequest } from "./types";
 
 const RAW_API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 const BASE = RAW_API_BASE.replace(/\/$/, "");
@@ -87,8 +87,8 @@ export async function req<T>(
 
   try {
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...fetchOpts.headers },
       ...fetchOpts,
+      headers: { "Content-Type": "application/json", ...csrfHeaderFor(fetchOpts.method), ...fetchOpts.headers },
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -249,6 +249,7 @@ export const ingestApi = {
     if (options.story_id)           form.append("story_id",            options.story_id);
     const res = await fetch(apiUrl("/ingest/sources/upload"), {
       method: "POST",
+      headers: csrfHeaderFor("POST"),
       body: form,
     });
     if (!res.ok) throw new ApiError(res.status, await res.text());
@@ -445,6 +446,7 @@ export const ingestApi = {
     if (options.label) form.append("label", options.label);
     const res = await fetch(apiUrl("/ingest/assets/upload"), {
       method: "POST",
+      headers: csrfHeaderFor("POST"),
       body: form,
     });
     if (!res.ok) throw new ApiError(res.status, await res.text());
@@ -462,6 +464,7 @@ export const ingestApi = {
     form.append("file", file);
     const res = await fetch(apiUrl(`/ingest/assets/${id}/replace`), {
       method: "POST",
+      headers: csrfHeaderFor("POST"),
       body: form,
     });
     if (!res.ok) throw new ApiError(res.status, await res.text());
@@ -645,6 +648,7 @@ export const lorebookApi = {
     form.append("file", file);
     const res = await fetch(apiUrl("/lorebook/import"), {
       method: "POST",
+      headers: csrfHeaderFor("POST"),
       body: form,
     });
     if (!res.ok) {
@@ -1069,6 +1073,7 @@ export const entitiesApi = {
     form.append("file", file);
     const res = await fetch(apiUrl("/entities/characters/import-card"), {
       method: "POST",
+      headers: csrfHeaderFor("POST"),
       body: form,
     });
     if (!res.ok) throw new ApiError(res.status, await res.text());
@@ -1774,6 +1779,34 @@ export const characterTemplatesApi = {
   remove: (id: string) => req<void>(`/characters/templates/${id}`, { method: "DELETE" }),
 };
 
+export const marketplaceApi = {
+  list: (params?: { kind?: ListingKind; q?: string; tag?: string; mine?: boolean; limit?: number; offset?: number }) =>
+    req<MarketplaceListingPage>("/marketplace/listings", {
+      query: params as Record<string, string | number | boolean | undefined>,
+    }),
+  get: (id: string) => req<MarketplaceListingDetail>(`/marketplace/listings/${id}`),
+  publish: (body: MarketplacePublishRequest) =>
+    req<MarketplaceListingDetail>("/marketplace/listings", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeout: 120_000,
+    }),
+  update: (id: string, body: { title?: string; summary?: string; tags?: string[] }) =>
+    req<MarketplaceListingDetail>(`/marketplace/listings/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  republish: (id: string, attest = false) =>
+    req<MarketplaceListingDetail>(`/marketplace/listings/${id}/republish`, {
+      method: "POST",
+      body: JSON.stringify({ attest }),
+      timeout: 120_000,
+    }),
+  unlist: (id: string) => req<MarketplaceListingDetail>(`/marketplace/listings/${id}/unlist`, { method: "POST" }),
+  relist: (id: string) => req<MarketplaceListingDetail>(`/marketplace/listings/${id}/relist`, { method: "POST" }),
+  remove: (id: string) => req<MarketplaceListingDetail>(`/marketplace/listings/${id}/remove`, { method: "POST" }),
+  restore: (id: string) => req<MarketplaceListingDetail>(`/marketplace/listings/${id}/restore`, { method: "POST" }),
+  importListing: (id: string) =>
+    req<MarketplaceImportResult>(`/marketplace/listings/${id}/import`, { method: "POST", timeout: 300_000 }),
+};
+
 export const randomTablesApi = {
   list: (universeId?: string, tableType?: string, limit = 50, offset = 0) => {
     const query: Record<string, string | number | undefined> = { limit, offset };
@@ -2141,6 +2174,21 @@ export function csrfToken(): string | null {
   if (typeof document === "undefined") return null;
   const m = document.cookie.match(/(?:^|;\s*)monitor_csrf=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : null;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * The double-submit CSRF header for a state-changing request.
+ *
+ * With auth enabled, the backend rejects every cookie-authenticated unsafe
+ * request whose X-CSRF-Token header does not match the monitor_csrf cookie.
+ * Every write path (req() and the direct multipart/stream fetches) sends it.
+ */
+export function csrfHeaderFor(method?: string): Record<string, string> {
+  if (SAFE_METHODS.has((method ?? "GET").toUpperCase())) return {};
+  const token = csrfToken();
+  return token ? { "X-CSRF-Token": token } : {};
 }
 
 function withCsrf(opts?: RequestInit): RequestInit {
