@@ -635,3 +635,32 @@ enforced by a warning in code, but whether turns meet it is unmeasured. Run
 > Note: `docs/blog/post-09-current-state/draft.md` describes the system as of June 2026
 > and is kept as a dated snapshot — several of its "what's missing" items have since
 > shipped. Do not treat it as current status.
+
+## Live Play test of both narrative systems (2026-12-01)
+
+Ran real Play as a logged-in user against MiniMax (GM) and local Ollama
+(embeddings): Narrative Weighted and Narrative Pure, one session each.
+
+**Fixed (committed):**
+- Axiom listing ignored its universe filter (WHERE after OPTIONAL MATCH), so
+  another tenant's axioms steered a world's opening. Test asserts query shape.
+- Typed "begin story" was a 500 in real auth mode (principal not passed).
+
+**Open findings:**
+- Session Zero confirmation is an exact-phrase list; "Yes, that's all fine,
+  let's begin" is treated as a revision request and loops (P-5).
+- The opening question calls the game system "the world" ("the grim world of
+  Narrative Weighted"): `ask_start_options_question` is only given `system_name`.
+- Weighted: mechanics contradict the narration. A roll-under success (7 <= 12)
+  and two "trivial / no roll" successes were narrated as failures (lock stays
+  sealed, guard pulls you back). Target was 12 with modifier 0, not the base
+  10 + a stated ladder modifier. Stress/Momentum show 0/0 (character resources
+  were never initialised), yet `momentum_gained` fired. Unprompted "hasted,
+  blessed" conditions. Nat 1 / nat 20 not exercised.
+- Pure behaves as specified: `resolution_type=narrative`, no roll, no DC.
+- A GM-turn failure (no embedding provider) is shown to players as "the GM is
+  gathering their thoughts"; the cause is only in metadata.
+- Campaigns cards show an unexplained "needs review" badge.
+- Fresh local setup needs an embedding provider and model pair
+  (`seed_ollama_embedding_provider.py`, `sync_pair_from_defaults.py`) as well
+  as a chat provider; nothing tells a new admin so.
