@@ -1179,6 +1179,12 @@ def test_list_axioms_with_universe_filter(
     results = neo4j_list_axioms(AxiomFilter(universe_id=uid))
 
     assert len(results) == 1
+    # A WHERE written after OPTIONAL MATCH filters only the optional part, so
+    # every universe's axioms came back (live test 2026-12-01: another
+    # tenant's "Ash falls daily" steered a different world's opening).
+    query, params = mock_neo4j_client.execute_read.call_args.args
+    assert query.index("WHERE") < query.index("OPTIONAL MATCH")
+    assert params["universe_id"] == str(uid)
 
 
 @patch("monitor_data.tools.neo4j_tools.facts.get_neo4j_client")
