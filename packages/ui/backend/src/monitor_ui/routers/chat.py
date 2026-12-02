@@ -1207,7 +1207,7 @@ async def _execute_send_message(
     elif _begin_story_intent(session, body.content):
         # Typed "begin story" (or "confirm", "looks good", …) while Session
         # Zero awaits confirmation — run the same finalize path as the button.
-        return await begin_story(session_id)
+        return await begin_story(session_id, principal)
     elif session.get("phase") in (
         "awaiting_character",
         "character_interview",
@@ -1882,7 +1882,7 @@ async def skip_preplay(session_id: str, principal: Principal = Depends(get_curre
 
     _pop_session_zero_loop(session_id)
     _pop_char_creation_loop(session_id)
-    return await begin_story(session_id)
+    return await begin_story(session_id, principal)
 
 
 # ---------------------------------------------------------------------------
@@ -2103,7 +2103,7 @@ async def chat_websocket(websocket: WebSocket, session_id: str) -> None:
             # (this socket included) via fanout_completed_gm_message.
             if _begin_story_intent(_SESSIONS.get(session_id, {}), content):
                 try:
-                    await begin_story(session_id)
+                    await begin_story(session_id, principal)
                     continue
                 except HTTPException:
                     pass  # fall through to the normal pre-play turn

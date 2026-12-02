@@ -188,3 +188,24 @@ def test_begin_phrase_in_active_play_does_not_retrigger_begin() -> None:
 
     assert resp.status_code == 200
     assert resp.json()["metadata"]["type"] == "scene_turn"
+
+
+def test_typed_begin_story_hands_the_real_principal_to_the_owner_check() -> None:
+    """Live test 2026-12-01: in real auth mode typing "begin story" was a 500
+    because the typed path called begin_story(session_id) and so passed the
+    unresolved ``Depends(...)`` default to the ownership check. Local mode
+    short-circuits before using the principal, which is why the other tests
+    here never saw it."""
+    from unittest.mock import AsyncMock
+
+    from monitor_ui.auth import Principal
+
+    sid = str(uuid4())
+    session = _make_session(session_id=sid)
+    owner_check = AsyncMock()
+    with patch("monitor_ui.routers.chat.require_chat_session_owner", owner_check):
+        resp = _send(sid, session, "begin story")
+
+    assert resp.status_code == 200, resp.text
+    principals = [call.args[0] for call in owner_check.await_args_list]
+    assert principals and all(isinstance(p, Principal) for p in principals), principals
