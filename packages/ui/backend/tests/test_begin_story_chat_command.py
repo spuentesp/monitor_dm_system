@@ -148,7 +148,14 @@ def test_revision_text_does_not_trigger_begin() -> None:
             "phase": "session_zero",
         }
 
-    with patch("monitor_ui.routers.chat._run_preplay_turn", _preplay_stub):
+    from unittest.mock import AsyncMock
+
+    # The reply is judged by a model call; pin the judgment to "a change"
+    # so the test does not depend on the network being unavailable.
+    with (
+        patch("monitor_ui.routers.chat._run_preplay_turn", _preplay_stub),
+        patch("monitor_agents.session_zero.judge_agreement_reply", AsyncMock(return_value=False)),
+    ):
         resp = _send(sid, session, "actually, make the tone more comedic")
 
     assert resp.status_code == 200

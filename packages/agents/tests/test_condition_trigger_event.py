@@ -52,3 +52,30 @@ async def test_no_turn_text_means_no_trigger_check() -> None:
         _, tags = await derive_state_deltas({"success_level": "success", "effects": []}, None, None, {}, _GAME)
     # effects/risk preview are empty too, so nothing describes the turn.
     assert tags == [] and not check.await_count
+
+
+class _FlatRetriever:
+    """Every trigger scores 0.1: far below the similarity cut."""
+
+    async def nearest(self, query, candidates, *, top_k=1, candidates_key=None):  # type: ignore[no-untyped-def]
+        from monitor_data.retrieval import Scored
+
+        return [Scored(candidate=c, index=i, score=0.1) for i, c in enumerate(candidates)][:top_k]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("hp", "fires"), [(0, True), (5, False)])
+async def test_a_tracked_number_decides_its_own_trigger(hp: int, fires: bool) -> None:
+    """Turn prose rarely reads like "HP drops to 0", so after the cut moved
+    from 0.40 to 0.48 a number-gated condition must not depend on similarity."""
+    from monitor_agents.game_system._tracks_conditions import check_condition_triggers
+    from monitor_agents.game_system._types import build_system_data
+
+    sd = build_system_data(
+        {"core_mechanic": {"type": "d20"}, "conditions": [{"name": "Unconscious", "trigger": "HP drops to 0"}]}
+    )
+    with patch("monitor_data.retrieval.default_retrieval_service", return_value=_FlatRetriever()):
+        hits = await check_condition_triggers(
+            sd, "failure: the orc's axe takes you off your feet", {"track_values": {"HP": hp}}
+        )
+    assert [c["name"] for c in hits] == (["Unconscious"] if fires else [])

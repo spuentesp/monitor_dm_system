@@ -100,3 +100,39 @@ def test_roll_under_without_a_declared_base_keeps_the_odds() -> None:
 def test_meet_or_beat_systems_keep_the_gm_dc() -> None:
     gsr = _core(type="d20", formula="1d20 + modifier vs DC", success_threshold="meet or beat 10")
     assert rmod._gm_dc_for_system(gsr, 15) == 15
+
+
+@pytest.mark.parametrize(
+    ("natural", "target", "level"),
+    [
+        (1, 4, "critical_success"),  # 1 is a strong success even against a low target
+        (20, 13, "critical_failure"),  # 20 is a hard complication even under a high one
+        (13, 13, "success"),  # equal counts as under
+        (15, 13, "partial_success"),  # within 2 over the target
+        (16, 13, "failure"),
+    ],
+)
+def test_roll_under_grading_including_naturals(natural: int, target: int, level: str) -> None:
+    resolver = rmod.Resolver(gm_agent=types.SimpleNamespace(decide=AsyncMock(return_value=None)))
+    gsr = rmod.GameSystemRuntime(_system("Narrative Weighted"))
+    fake = types.SimpleNamespace(rolls=[natural], kept_rolls=[natural], total=natural)
+    with patch.object(rmod, "roll_dice", return_value=fake):
+        result = resolver._execute_roll(
+            scene_id="scene",
+            user_input="I shove the guard",
+            action_type="combat",
+            roll_type="check",
+            intent_target="",
+            requires_clarification=False,
+            stat_name="FOR",
+            dc=target,
+            stat_value=0,
+            base_modifier=0,
+            modifier=0,
+            actual_roll_mode="normal",
+            gsr=gsr,
+            subsystem_hint=None,
+            roll_necessity="contested",
+        )
+    assert result["success_level"] == level, result["roll_breakdown"]
+    assert result["roll_breakdown"].startswith(f"1d20({natural}) <= {target}")

@@ -123,3 +123,27 @@ async def test_proposed_roll_is_marked_undecided_in_the_prompt() -> None:
     assert "ROLL PENDING" in text and "FOR roll, succeeding on 10 or under" in text
     assert "NOT decided" in text
     assert "OUTCOME (binding)" not in text
+
+
+@pytest.mark.asyncio
+async def test_empty_gm_draft_still_narrates_from_the_roll() -> None:
+    """A degraded GM call leaves no draft; the fallback generated with
+    resolution=None and the GM's reasoning as the player's action, so the dice
+    result never reached the narration."""
+    narrator = _narrator()
+    narrator._generate_narrative_and_proposals = AsyncMock(return_value=("Text.", [], 1, [], None))
+    verdict = _verdict(RollNecessity.CONTESTED)
+    verdict.narrative_draft = ""
+    resolution = {"resolution_type": "dice", "success_level": "failure", "roll_breakdown": "1d20(17) <= 12 + 0 = 12"}
+
+    await narrator.narrate_turn(
+        scene_id=uuid4(),
+        user_input="I shove the guard aside and run for the hatch.",
+        resolution=resolution,
+        context={"entities": [], "memories": [], "turns": [], "source_profile": {}},
+        gm_verdict=verdict,
+    )
+
+    kwargs = narrator._generate_narrative_and_proposals.await_args.kwargs
+    assert kwargs["resolution"] == resolution
+    assert kwargs["user_input"] == "I shove the guard aside and run for the hatch."

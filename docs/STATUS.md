@@ -667,9 +667,21 @@ re-played live on 12-04; every fix has a test that fails on the old code.
 - The start question called the game system "the world"; it now gets the
   world's name separately.
 
+Also fixed after review: number-gated condition triggers ("HP drops to 0")
+are decided by the tracked number, so the 0.48 cut cannot silence them; an
+empty GM draft (degraded GM call) no longer drops the dice result. Natural
+1 / 20 on roll-under are unit-tested, not yet seen live. Seen live on
+12-04: proposed rolls narrated as undecided and then resolved as rolled
+(success on 2, partial on 12, failure on 16); trivial and Pure turns succeed.
+
 **Open:**
 - A proposed roll auto-resolves on the player's *next* message even when that
-  message is a different action (the roll then decides the new action).
+  message is a different action (the roll then decides the new action). The
+  same happens after a partial success: the next action is consumed as the
+  answer to the hidden "choose your cost" prompt.
+- When the refine call fails, the GM's pre-roll draft ships verbatim, which can
+  still contradict the roll.
+- The GM picked PRE (Presence) for climbing a mast in the storm.
 - "I roll" with no roll pending is treated as a declared outcome (success).
 - A GM-turn failure is shown to players as "the GM is gathering their
   thoughts"; the cause is only in metadata.

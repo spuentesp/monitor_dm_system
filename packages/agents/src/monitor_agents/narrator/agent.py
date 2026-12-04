@@ -1196,9 +1196,11 @@ class Narrator(BaseAgent):
         draft_text = getattr(gm_verdict, "narrative_draft", None) or ""
         if not draft_text.strip():
             logger.info("narrator.refine.empty_draft; falling back to legacy _generate path")
+            # Keep the turn's resolution: with resolution=None a degraded GM
+            # call dropped the dice result and the narration was unanchored.
             return await self._generate_narrative_and_proposals(
-                user_input=getattr(gm_verdict, "reasoning", "") or None,
-                resolution=None,
+                user_input=user_input or getattr(gm_verdict, "reasoning", "") or None,
+                resolution=resolution,
                 context=context,
                 game_context=game_context,
                 session_tone=session_tone,
@@ -1246,7 +1248,7 @@ class Narrator(BaseAgent):
         if compat == "INCOMPATIBLE":
             logger.info("narrator.reconcile.INCOMPATIBLE; regenerating from outcome")
             return await self._generate_narrative_and_proposals(
-                user_input=getattr(gm_verdict, "reasoning", "") or None,
+                user_input=user_input or getattr(gm_verdict, "reasoning", "") or None,
                 resolution=resolution,
                 context=context,
                 game_context=game_context,
