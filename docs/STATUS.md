@@ -636,31 +636,45 @@ enforced by a warning in code, but whether turns meet it is unmeasured. Run
 > and is kept as a dated snapshot — several of its "what's missing" items have since
 > shipped. Do not treat it as current status.
 
-## Live Play test of both narrative systems (2026-12-01)
+## Live Play test of both narrative systems (2026-12-01, fixed 2026-12-04)
 
-Ran real Play as a logged-in user against MiniMax (GM) and local Ollama
-(embeddings): Narrative Weighted and Narrative Pure, one session each.
+Real Play as a logged-in user against MiniMax (GM) and local Ollama
+(embeddings), Narrative Weighted and Narrative Pure. Found on 12-01, fixed and
+re-played live on 12-04; every fix has a test that fails on the old code.
 
-**Fixed (committed):**
+**Fixed:**
 - Axiom listing ignored its universe filter (WHERE after OPTIONAL MATCH), so
-  another tenant's axioms steered a world's opening. Test asserts query shape.
+  another tenant's axioms steered a world's opening.
 - Typed "begin story" was a 500 in real auth mode (principal not passed).
+- Weighted targets: the GM's meet-or-beat DC was used directly as the
+  roll-under target (standard 12, harder = easier). Standard now sits on the
+  base 10, moved against difficulty within the +/-3 ladder.
+- Narration contradicted the dice: the refine prompt received only the word
+  "success" (no draft, no roll, no divergence anchor). Outcome, draft, the
+  player's action and any pending roll now reach it; trivial turns succeed;
+  a proposed roll is narrated as undecided.
+- Resources seeded 0/0: the systems' `calculation` starting amounts were
+  ignored. Weighted now starts Stress 3/3, Momentum 1/1; Pure Resolve 3/3,
+  Momentum 2/2.
+- Spurious conditions ("hasted", "blessed" on every success): triggers were
+  matched against the label "success_level:success" with a 0.40 cut inside
+  the embedding noise band. Now the turn text, at 0.48, measured by
+  `scripts/eval_condition_triggers.py` (ordinary turns peak 0.473, real
+  conditions 0.498+). The margin is narrow; a typed model judgment (or a
+  narrator output field) would be sturdier.
+- Session Zero confirmation: natural wording ("Yes, that's all fine. Let's
+  begin.") is judged by a typed model call; the phrase list is the fast path.
+- The start question called the game system "the world"; it now gets the
+  world's name separately.
 
-**Open findings:**
-- Session Zero confirmation is an exact-phrase list; "Yes, that's all fine,
-  let's begin" is treated as a revision request and loops (P-5).
-- The opening question calls the game system "the world" ("the grim world of
-  Narrative Weighted"): `ask_start_options_question` is only given `system_name`.
-- Weighted: mechanics contradict the narration. A roll-under success (7 <= 12)
-  and two "trivial / no roll" successes were narrated as failures (lock stays
-  sealed, guard pulls you back). Target was 12 with modifier 0, not the base
-  10 + a stated ladder modifier. Stress/Momentum show 0/0 (character resources
-  were never initialised), yet `momentum_gained` fired. Unprompted "hasted,
-  blessed" conditions. Nat 1 / nat 20 not exercised.
-- Pure behaves as specified: `resolution_type=narrative`, no roll, no DC.
-- A GM-turn failure (no embedding provider) is shown to players as "the GM is
-  gathering their thoughts"; the cause is only in metadata.
+**Open:**
+- A proposed roll auto-resolves on the player's *next* message even when that
+  message is a different action (the roll then decides the new action).
+- "I roll" with no roll pending is treated as a declared outcome (success).
+- A GM-turn failure is shown to players as "the GM is gathering their
+  thoughts"; the cause is only in metadata.
 - Campaigns cards show an unexplained "needs review" badge.
-- Fresh local setup needs an embedding provider and model pair
-  (`seed_ollama_embedding_provider.py`, `sync_pair_from_defaults.py`) as well
-  as a chat provider; nothing tells a new admin so.
+- Setup: a fresh install needs a chat provider *and* an embedding provider and
+  model pair (`seed_ollama_embedding_provider.py`,
+  `sync_pair_from_defaults.py`); nothing tells a new admin. The env-seeded
+  `minimax-light` profile uses model `M2-her`, which MiniMax answers with 404.
