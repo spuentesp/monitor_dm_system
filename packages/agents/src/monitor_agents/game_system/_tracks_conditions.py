@@ -40,7 +40,13 @@ log = structlog.get_logger()
 logger = structlog.get_logger()
 
 
-_TRIGGER_MIN_SIMILARITY = 0.40  # below this, an event doesn't "match" a trigger
+# Below this, an event doesn't "match" a trigger. Measured with the default
+# nomic-embed-text model by scripts/eval_condition_triggers.py (2026-12-04):
+# ordinary turns that impose no condition peak at 0.473 against the Narrative
+# Weighted triggers, turns that do impose one score 0.498+ on the right
+# trigger. The old 0.40 sat inside that noise band, so every turn picked up
+# "hasted", "blessed", "wounded" and the like.
+_TRIGGER_MIN_SIMILARITY = 0.48
 
 
 # ---------------------------------------------------------------------------
