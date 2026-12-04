@@ -209,3 +209,18 @@ def test_typed_begin_story_hands_the_real_principal_to_the_owner_check() -> None
     assert resp.status_code == 200, resp.text
     principals = [call.args[0] for call in owner_check.await_args_list]
     assert principals and all(isinstance(p, Principal) for p in principals), principals
+
+
+def test_natural_acceptance_begins_the_story_when_judged_so() -> None:
+    """Live test 2026-12-01: "Yes, that's all fine. Let's begin." looped as a
+    revision because only exact phrases confirmed."""
+    from unittest.mock import AsyncMock
+
+    sid = str(uuid4())
+    session = _make_session(session_id=sid)
+    with patch("monitor_agents.session_zero.judge_agreement_reply", AsyncMock(return_value=True)):
+        resp = _send(sid, session, "Yes, that's all fine. Let's begin.")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["metadata"]["type"] == "gm_opening"
+    assert session["phase"] == "active_play"

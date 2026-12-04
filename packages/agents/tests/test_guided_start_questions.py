@@ -144,6 +144,37 @@ async def test_ask_start_options_question_uses_model_written_question(monkeypatc
     assert received["system_name"] == "Mistlands Core"
 
 
+@pytest.mark.asyncio
+async def test_start_question_gets_the_world_name_apart_from_the_system(monkeypatch: pytest.MonkeyPatch):
+    """Live Play 2026-12-01: the model was given only the game system's name
+    (described as "Setting / system name") and asked the player to enter "the
+    grim world of Narrative Weighted". The world's own name now travels
+    separately, and an unknown world is no longer filled in as "this world"."""
+    received: dict[str, Any] = {}
+
+    class _FakePredict:
+        def __init__(self, _sig: Any) -> None:
+            pass
+
+        def __call__(self, **kwargs: Any) -> Any:
+            received.update(kwargs)
+            return SimpleNamespace(question_text="Where do we begin in Saltmarsh?")
+
+    monkeypatch.setattr(sz.dspy, "Predict", _FakePredict)
+    monkeypatch.setattr(sz, "_DSPY_AVAILABLE", True)
+    monkeypatch.setattr("monitor_agents.dspy_runtime.dspy_context_for", lambda *a, **k: nullcontext())
+    await ask_start_options_question(
+        world_name="Saltmarsh",
+        system_name="Narrative Weighted",
+        tone="grim",
+        start_options=OPTIONS,
+    )
+    assert received["world_name"] == "Saltmarsh"
+    assert received["system_name"] == "Narrative Weighted"
+    fields = sz.StartQuestionSignature.model_fields if hasattr(sz.StartQuestionSignature, "model_fields") else {}
+    assert "world_name" in fields
+
+
 # ─── choice resolution (task 2) ──────────────────────────────────────────────
 
 

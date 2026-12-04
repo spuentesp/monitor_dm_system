@@ -360,6 +360,7 @@ async def _interview_setup(
     question_text = str(session.get("start_question_text") or "").strip()
     if not question_text:
         start_question = await ask_start_options_question(
+            world_name=str(session.get("universe_label") or ""),
             system_name=session.get("system_label") or "",
             tone=session.get("tone", "dramatic"),
             start_options=start_options,
