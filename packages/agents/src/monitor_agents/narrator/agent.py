@@ -525,6 +525,7 @@ class Narrator(BaseAgent):
             ) = await self._reconcile_gm_draft(  # type: ignore[no-untyped-call]
                 gm_verdict=gm_verdict,
                 resolution=resolution,
+                user_input=user_input,
                 context=context,
                 game_context=game_context,
                 session_tone=session_tone,
@@ -1114,6 +1115,43 @@ class Narrator(BaseAgent):
             parts.append("effects=" + ",".join(map(str, fx)))
         return "; ".join(parts)
 
+    @classmethod
+    def _settled_outcome(cls, resolution: dict[str, Any] | None) -> str | None:
+        """The outcome the narration must show, when the turn settled one.
+
+        Rolled turns carry their graded result. A trivial turn is one the GM
+        judged needs no roll because nothing meaningfully opposes it, so it
+        succeeds. Narrative, pending and question turns settle nothing here.
+        """
+        if not resolution:
+            return None
+        rtype = resolution.get("resolution_type")
+        if rtype in cls._OUTCOME_ROLLED_TYPES and resolution.get("success_level") not in (None, "pending"):
+            return cls._outcome_summary(resolution)
+        if rtype == "trivial":
+            return "type=trivial; success=success (no roll: nothing meaningfully opposes the action, so it happens)"
+        return None
+
+    _PENDING_ROLL_TYPES = frozenset({"propose_roll", "forced_narrative_pushback"})
+
+    @classmethod
+    def _pending_roll(cls, resolution: dict[str, Any] | None) -> str | None:
+        """Describe a roll the player has been asked to make, if any.
+
+        Live play (2026-12-01): on a proposed roll the GM draft already told
+        the player they "break past him", so the later roll had nothing left
+        to decide.
+        """
+        if not resolution or resolution.get("resolution_type") not in cls._PENDING_ROLL_TYPES:
+            return None
+        stat = resolution.get("stat") or "the relevant stat"
+        target = resolution.get("difficulty_class")
+        if target is None:
+            return f"{stat} roll"
+        if resolution.get("roll_under"):
+            return f"{stat} roll, succeeding on {target} or under"
+        return f"{stat} roll against DC {target}"
+
     @staticmethod
     def _normalize_compat(raw):  # type: ignore[no-untyped-def]
         """Coerce a model-emitted compat label to a known value.
@@ -1139,6 +1177,7 @@ class Narrator(BaseAgent):
         gm_profile=None,
         lorebook_context=None,
         story_state=None,
+        user_input=None,
     ):
         """Reconcile the GM's pre-roll draft with the outcome into prose.
 
@@ -1243,6 +1282,18 @@ class Narrator(BaseAgent):
         }
         if compat == "DIVERGES":
             resolution_summary["outcome_anchor"] = self._outcome_summary(resolution)  # type: ignore[no-untyped-call]
+        # The settled outcome travels with every refine, not only when the
+        # compat check flags a divergence: live play (2026-12-01) showed a
+        # roll-under success and two no-roll successes narrated as failures,
+        # because the refine prompt carried neither the outcome nor the draft.
+        settled = self._settled_outcome(resolution)
+        if settled:
+            resolution_summary["outcome"] = settled
+        if user_input:
+            resolution_summary["player_action"] = str(user_input)
+        pending = self._pending_roll(resolution)
+        if pending:
+            resolution_summary["pending_roll"] = pending
 
         # NOTE(pre-G-4 lint cleanup): removed dead ``source_profile`` /
         # ``compact_gc`` / ``system_name`` / ``tone_context`` /
@@ -1254,7 +1305,7 @@ class Narrator(BaseAgent):
         degraded: LLMProviderUnavailable | None = None
         try:
             narrative_text = await self._generate_narrative_text(
-                user_input=getattr(gm_verdict, "reasoning", "") or None,
+                user_input=user_input or getattr(gm_verdict, "reasoning", "") or None,
                 resolution=resolution_summary,
                 context=context,
                 game_context=game_context,
@@ -1444,6 +1495,8 @@ class Narrator(BaseAgent):
         """Convert a Resolver outcome dict to a summary string for the Narrator prompt."""
         if not resolution:
             return "narrative"
+        if "gm_draft" in resolution:
+            return self._format_refine_request(resolution)
         res_type = resolution.get("resolution_type", "")
         success = resolution.get("success_level", "unknown")
         stat = resolution.get("stat")
@@ -1479,6 +1532,46 @@ class Narrator(BaseAgent):
         if effects:
             parts.append(f"Effects: {', '.join(str(e) for e in effects)}")
         return ". ".join(parts)
+
+    @staticmethod
+    def _format_refine_request(summary: dict[str, Any]) -> str:
+        """Render a reconcile summary (GM draft + settled outcome) for the prompt.
+
+        Before this, the refine call formatted the summary like a resolver
+        dict and sent only its success word: the GM draft, the roll and the
+        divergence anchor never reached the model.
+        """
+        lines: list[str] = []
+        outcome = summary.get("outcome_anchor") or summary.get("outcome")
+        if outcome:
+            lines.append(
+                "OUTCOME (binding): " + str(outcome) + ". The narration must show exactly this result: "
+                "a success succeeds, a partial success succeeds at a cost, a failure fails."
+            )
+        if summary.get("outcome_anchor"):
+            lines.append("The GM draft below was written before the roll and contradicts it: rewrite those parts.")
+        pending = summary.get("pending_roll")
+        if pending:
+            lines.append(
+                f"ROLL PENDING: the player is being asked for a {pending}. The result is NOT decided: "
+                "do not say whether the action works. Narrate up to the moment of risk and invite the roll; "
+                "rewrite any part of the draft below that decides the outcome."
+            )
+        action = summary.get("player_action")
+        if action:
+            lines.append(f"PLAYER ACTION: {action}")
+        draft = str(summary.get("gm_draft") or "").strip()
+        if draft:
+            lines.append(
+                "GM DRAFT (refine it: keep its voice and details, change only what conflicts with the outcome):\n"
+                + draft
+            )
+        reasoning = str(summary.get("gm_reasoning") or "").strip()
+        if reasoning:
+            lines.append(f"GM REASONING: {reasoning}")
+        if not outcome and summary.get("success_level") not in (None, "pending"):
+            lines.append(f"Outcome: {summary.get('success_level')}")
+        return "\n".join(lines) or "narrative"
 
     async def _persist_turn(
         self,
