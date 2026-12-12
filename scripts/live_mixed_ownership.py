@@ -15,6 +15,10 @@ Each probe is judged against a control (the same request with only B's ids):
 - untested     the control itself is refused, so a refusal proves nothing
 
 A NOT-REFUSED line needs a human look: a route may ignore an id it accepts.
+Those already looked at are listed in ``REVIEWED`` with the reason.
+
+Multipart forms are probed separately (``form_probes``): the router guard reads
+JSON bodies only, so each form route must check its own ids.
 
 Both users are seeded through the API and, for rows only play creates
 (stories, scenes, sheets, jobs, assets), through the data layer. So run it on
@@ -84,6 +88,38 @@ ALIASES = {
     "snapshot_b_id": "snapshot_id",
     "source_document_ids": "source_id",
     "approved_reference_asset_ids": "asset_id",
+    "subtable_id": "table_id",
+    "authored_prompt_collection_id": "collection_id",
+    "tone_profile_ids": "profile_id",
+    "lib_id": "library_id",
+}
+
+COMBAT = "combat sessions are keyed by (universe, client-chosen key); the universe is checked"
+STORED = "stored as a label on the caller's own row; nothing loads the row it names"
+PUBLIC = "a published listing is readable and importable by every signed-in user"
+# (path, parameter) pairs whose foreign id is accepted, read in the handler and
+# found harmless. A LEAK is excused only for PUBLIC.
+REVIEWED = {
+    ("/api/marketplace/listings", ""): PUBLIC,
+    ("/api/marketplace/listings/{listing_id}", "listing_id"): PUBLIC,
+    ("/api/marketplace/listings/{listing_id}/import", "listing_id"): PUBLIC,
+    ("/api/gm/combat/start", "session_id"): COMBAT,
+    ("/api/gm/combat/{session_id}/end", "session_id"): COMBAT,
+    ("/api/gm/combat/{session_id}/initiative", "session_id"): COMBAT,
+    ("/api/gm/combat/{session_id}/next-round", "session_id"): COMBAT,
+    ("/api/gm/capture/insights", "session_id"): STORED,
+    ("/api/gm/capture/insights", "entry_id"): STORED,
+    ("/api/gm/share/publish", "session_id"): STORED,
+    ("/api/gm/share/publish", "source_fact_ids"): STORED,
+    ("/api/play-sessions", "player_ids"): STORED,
+    ("/api/gm/prep/commit", "thread_id"): "overwritten with the id of the thread the handler creates",
+    ("/api/prompt-collections", "entry_id"): "names an entry inside the collection being created",
+    ("/api/prompt-collections/{collection_id}", "entry_id"): "names an entry inside the caller's own collection",
+    ("/api/image/visual-identities/current", "approved_reference_asset_ids"): STORED,
+    ("/api/modes/active", "world_id"): "stored in the caller's own mode; nothing loads the world",
+    ("/api/image/scene", "session_id"): "sent with conversation_id here; form_probes sends it alone",
+    ("/api/universes/universes/{universe_id}/seed", "template_ids"): "the handler ignores it",
+    ("/api/chat", "world_id"): "only a fallback for universe_id, and checked when it is used",
 }
 
 
@@ -158,6 +194,21 @@ def seed_user(client: Any, user_id: str, text: str, problems: list[str]) -> dict
         "template_id",
     )
     post("pack_id", "/api/ingest/packs", {"name": text, "description": text}, "id", "pack_id")
+    post(
+        "table_id",
+        "/api/random-tables",
+        {"name": text, "universe_id": uni, "dice_formula": "1d1", "entries": [{"min_roll": 1, "max_roll": 1, "value": text}]},
+        "table_id",
+        "id",
+    )
+    post(
+        "collection_id",
+        "/api/prompt-collections",
+        {"name": text, "universe_id": uni, "entries": [{"question_text": text}]},
+        "collection_id",
+        "id",
+    )
+    post("library_id", "/api/tone/libraries", {"name": text, "universe_id": uni}, "library_id", "id")
     seed_rows(ids, text, problems)
     if "story_id" in ids:
         post("party_id", "/api/parties", {"story_id": ids["story_id"], "name": text}, "id", "party_id")
@@ -181,14 +232,6 @@ def seed_user(client: Any, user_id: str, text: str, problems: list[str]) -> dict
             "/api/marketplace/listings",
             {"kind": "character", "source": ids["character_id"], "summary": "public text"},
             "listing_id",
-        )
-        post(
-            "conversation_id",
-            f"/api/entities/characters/{ids['character_id']}/conversations",
-            {},
-            "conversation_id",
-            "id",
-            "session_id",
         )
     post(
         "entry_id",
@@ -237,6 +280,33 @@ def seed_rows(ids: dict[str, str], text: str, problems: list[str]) -> None:
         "scene_id",
     )
     scene = UUID(ids["scene_id"])
+    # Starting a conversation needs a model, so its transcript is written here.
+    from monitor_data.db.mongodb import get_mongodb_client
+
+    db = get_mongodb_client()
+    ids["conversation_id"], ids["log_entry_id"] = str(uuid4()), str(uuid4())
+    db.get_collection("conversations").insert_one(
+        {
+            "conversation_id": ids["conversation_id"],
+            "universe_id": str(uni),
+            "npc_ids": [ids["entity_id"]],
+            "client_session": {"character_id": ids.get("character_id")},
+            "turns": [{"id": str(uuid4()), "speaker_role": "npc", "text": text}],
+        }
+    )
+    db.get_collection("chat_messages").insert_one(
+        {"id": ids["log_entry_id"], "session_id": ids.get("session_id"), "role": "player", "content": text}
+    )
+    from monitor_data.schemas.visual_identity import VisualIdentityCreate
+    from monitor_data.tools.mongodb_tools.visual_identities import mongodb_upsert_visual_identity
+
+    put(
+        "identity_id",
+        lambda: mongodb_upsert_visual_identity(
+            VisualIdentityCreate(character_id=ids.get("character_id"), description=text)
+        ),
+        "identity_id",
+    )
     put("turn_id", lambda: scenes.mongodb_append_turn(scene, TurnCreate(speaker=Speaker.GM, text=text)), "turn_id")
     put(
         "proposal_id",
@@ -442,6 +512,9 @@ def sweep(
                 "body": response.text[:300],
             }
             kind = "LEAK" if canary in response.text else "NOT-REFUSED"
+            reason = REVIEWED.get((path, name))
+            if reason and (kind != "LEAK" or reason == PUBLIC):
+                continue
             if kind == "LEAK" or response.status_code not in REFUSED:
                 findings.append({"kind": kind, **row})
                 print(
@@ -452,6 +525,61 @@ def sweep(
             elif control_status in REFUSED:
                 untested[key] = f"control is refused too ({control_status})"
     return findings, untested
+
+
+def list_probes(client: Any, schema: Schema, canary: str) -> list[dict[str, Any]]:
+    """Call every parameterless GET bare: an unfiltered list must not mix users."""
+    findings = []
+    for path, method, _op in schema.operations():
+        if method != "get" or "{" in path or path in SKIP_PATHS:
+            continue
+        for query in ({}, {"limit": 100}):
+            response = client.get(path, params=query)
+            if canary in response.text and REVIEWED.get((path, "")) != PUBLIC:
+                print(f"LEAK: GET {path} {query} lists another user's rows", flush=True)
+                findings.append({"kind": "LEAK", "route": f"GET {path}", "foreign": "(no filter)"})
+                break
+    return findings
+
+
+def form_probes(client: Any, mine: dict[str, str], theirs: dict[str, str], canary: str) -> list[dict[str, Any]]:
+    """Form routes, and bodies the schema walk cannot isolate, one foreign id each."""
+    book = json.dumps({"entries": {"0": {"key": ["x"], "content": "probe text"}}})
+    blob = ("probe.txt", b"probe text", "text/plain")
+    own_form = {"universe_id": mine["universe_id"]}
+    cases: list[tuple[str, str, dict[str, Any]]] = [
+        ("/api/lorebook/import", "character_id", {"data": {"payload": book}}),
+        ("/api/ingest/assets/upload", "universe_id", {"files": {"file": blob}}),
+        ("/api/ingest/assets/upload", "source_id", {"files": {"file": blob}, "data": own_form}),
+        ("/api/ingest/sources/upload", "multiverse_id", {"files": {"file": blob}}),
+        ("/api/ingest/sources/upload", "story_id", {"files": {"file": blob}}),
+        ("/api/gm/audio/transcribe", "universe_id", {"files": {"file": blob}}),
+        ("/api/gm/audio/transcribe", "story_id", {"files": {"file": blob}, "data": own_form}),
+        ("/api/gm/audio/transcribe", "scene_id", {"files": {"file": blob}, "data": own_form}),
+        ("/api/gm/audio/transcribe", "session_id", {"files": {"file": blob}, "data": own_form}),
+        ("/api/image/scene", "session_id", {"json": {}}),
+        ("/api/image/scene", "conversation_id", {"json": {}}),
+    ]
+    findings = []
+    for path, name, kwargs in cases:
+        value = lookup(theirs, name, path)
+        if name == "source_id":
+            value = str(uuid4())
+        if value is None:
+            findings.append({"kind": "NOT-REFUSED", "route": path, "foreign": name, "body": "A has no such id"})
+            continue
+        part = "json" if "json" in kwargs else "data"
+        sent = {**kwargs, part: {**kwargs.get(part, {}), name: value}}
+        response = client.post(path, headers=csrf_headers(client), **sent)
+        if canary not in response.text and response.status_code in REFUSED:
+            print(f"FORM OK: POST {path} [{name}] -> {response.status_code}")
+            continue
+        kind = "LEAK" if canary in response.text else "NOT-REFUSED"
+        print(f"{kind}: POST {path} [{name}] -> {response.status_code} {response.text[:160]!r}", flush=True)
+        findings.append(
+            {"kind": kind, "route": f"POST {path}", "foreign": name, "status": response.status_code, "body": response.text[:300]}
+        )
+    return findings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -485,7 +613,10 @@ def main(argv: list[str] | None = None) -> int:
     for problem in problems:
         print(f"SEED GAP: {problem}", flush=True)
     users.client_b.timeout = args.timeout
-    findings, untested = sweep(users.client_b, schema, mine, theirs, canary)
+    findings = list_probes(users.client_b, schema, canary)
+    findings += form_probes(users.client_b, mine, theirs, canary)
+    swept, untested = sweep(users.client_b, schema, mine, theirs, canary)
+    findings += swept
     for key, why in sorted(untested.items()):
         print(f"UNTESTED: {key}: {why}")
     leaks = sum(f["kind"] == "LEAK" for f in findings)
