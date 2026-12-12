@@ -240,7 +240,8 @@ async def update_random_table(
     update_kwargs: dict[str, Any] = {k: v for k, v in body.model_dump().items() if v is not None}
 
     if "entries" in update_kwargs and update_kwargs["entries"] is not None:
-        update_kwargs["entries"] = [e.to_entry() for e in update_kwargs["entries"]]
+        # model_dump turned these into dicts; convert the parsed entries instead.
+        update_kwargs["entries"] = [e.to_entry() for e in body.entries or []]  # type: ignore[no-untyped-call]
 
     if not update_kwargs:
         raise HTTPException(400, "No fields to update")

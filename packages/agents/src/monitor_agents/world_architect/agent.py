@@ -599,7 +599,9 @@ class WorldArchitect(BaseAgent):
             seen_tables: set[UUID] = set()
             filters = [RandomTableFilter(universe_id=universe_id, limit=200)]
             if universe.default_game_system_id:
-                filters.append(RandomTableFilter(game_system_id=universe.default_game_system_id, limit=200))
+                filters.append(RandomTableFilter(
+                        game_system_id=universe.default_game_system_id, universe_ids=[universe_id], limit=200
+                    ))
             for table_filter in filters:
                 try:
                     table_list = mongodb_list_random_tables(table_filter)

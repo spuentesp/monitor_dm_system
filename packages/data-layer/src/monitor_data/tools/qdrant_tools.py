@@ -870,6 +870,9 @@ def qdrant_clone_collection(src_collection: str, dst_collection: str, batch_size
 
     async def _clone() -> dict[str, Any]:
         client = qdrant.get_client()
+        if not await client.collection_exists(src_collection):
+            # A world nothing was embedded in has no collection: nothing to copy.
+            return {"src_collection": src_collection, "dst_collection": dst_collection, "points_copied": 0}
         info = await client.get_collection(src_collection)
         vectors_config = info.config.params.vectors
         if await client.collection_exists(dst_collection):

@@ -98,6 +98,27 @@ async def owned_world_ids(db: PostgresClient, principal: Principal) -> list[str]
     return [str(r["id"]) for r in rows]
 
 
+async def owned_entity_ids(db: PostgresClient, principal: Principal) -> list[str] | None:
+    """Every graph entity in the caller's universes (None = local mode, unscoped)."""
+    owned = await owned_world_ids(db, principal)
+    if owned is None:
+        return None
+    from monitor_data.db.neo4j import get_neo4j_client
+
+    rows = get_neo4j_client().execute_read(
+        "MATCH (e:Entity) WHERE e.universe_id IN $owned RETURN e.id AS id", {"owned": owned}
+    )
+    return [str(r["id"]) for r in rows]
+
+
+def owned_character_ids(principal: Principal) -> list[str] | None:
+    """Ids of the caller's standalone cards (None = local mode, unscoped)."""
+    if _is_local_mode(principal):
+        return None
+    cards = _characters_collection().find(character_owner_predicate(principal), {"id": 1})
+    return [str(c["id"]) for c in cards if c.get("id")]
+
+
 def _characters_collection() -> Any:
     """Mongo ``characters`` collection (standalone cards; rootless)."""
     from monitor_data.db.mongodb import get_mongodb_client

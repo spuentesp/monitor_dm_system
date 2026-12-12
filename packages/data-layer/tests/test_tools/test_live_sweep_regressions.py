@@ -159,3 +159,61 @@ def test_the_edge_label_is_one_the_relationship_readers_parse(rel_type: str, edg
         entities.neo4j_create_character_relationship(uuid4(), uuid4(), rel_type)
     query, params = client.execute_write.call_args.args
     assert f"[r:{edge} " in query and params["rel_type"] == rel_type
+
+
+def test_prompt_collections_scope_keeps_the_shared_ones() -> None:
+    from monitor_data.schemas.prompt_collections import PromptCollectionFilter
+    from monitor_data.tools.mongodb_tools import prompt_collections
+
+    client, world = MagicMock(), uuid4()
+    rows = client.__getitem__.return_value
+    rows.count_documents.return_value = 0
+    with patch.object(prompt_collections, "get_mongodb_client", return_value=client):
+        prompt_collections.mongodb_list_prompt_collections(PromptCollectionFilter(universe_ids=[world]))
+        assert rows.find.call_args.args[0] == {"$and": [{"universe_id": {"$in": [str(world), None]}}]}
+        prompt_collections.mongodb_list_prompt_collections(PromptCollectionFilter(universe_ids=[]))
+        assert rows.find.call_args.args[0] == {"$and": [{"universe_id": {"$in": [None]}}]}
+
+
+def test_updating_a_random_table_returns_it() -> None:
+    from monitor_data.schemas.random_tables import RandomTableUpdate
+    from monitor_data.tools.mongodb_tools import random_tables
+
+    client, table = MagicMock(), object()
+    with (
+        patch.object(random_tables, "get_mongodb_client", return_value=client),
+        patch.object(random_tables, "mongodb_get_random_table", return_value=table),
+    ):
+        assert random_tables.mongodb_update_random_table(uuid4(), RandomTableUpdate(name="new")) is table
+    assert client.get_collection.return_value.update_one.called
+
+
+@pytest.mark.parametrize(("code", "expected"), [("NoSuchBucket", []), ("AccessDenied", None)])
+def test_a_bucket_nothing_was_uploaded_to_is_empty(code: str, expected: list[str] | None) -> None:
+    """Forking a world listed its files before any upload had made the bucket."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from botocore.exceptions import ClientError
+    from monitor_data.db.minio import MinIOClient
+
+    async def pages(**_: object):
+        raise ClientError({"Error": {"Code": code}}, "ListObjectsV2")
+        yield
+
+    s3 = MagicMock()
+    s3.get_paginator.return_value.paginate = pages
+
+    @asynccontextmanager
+    async def connect():
+        yield s3
+
+    client = MinIOClient.__new__(MinIOClient)
+    client._bucket = "b"
+    client._uses_local_storage = lambda: False  # type: ignore[method-assign]
+    client._s3 = connect  # type: ignore[method-assign]
+    if expected is None:
+        with pytest.raises(ClientError):
+            asyncio.run(client.list_keys("x/"))
+    else:
+        assert asyncio.run(client.list_keys("x/")) == expected

@@ -69,6 +69,7 @@ from monitor_ui.auth import (
     usage_quota_guard,
 )
 from monitor_ui.ownership import (
+    owned_entity_ids,
     owned_world_ids,
     require_character_owner,
     require_entities_owner,
@@ -2581,8 +2582,10 @@ async def list_character_sheets(
     is_active: bool | None = None,
     limit: int = 20,
     offset: int = 0,
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> CharacterSheetListResponse:
-    """List character sheets with optional filters."""
+    """List the caller's character sheets with optional filters."""
     from monitor_data.tools.mongodb_tools.character_sheets import (
         mongodb_list_character_sheets,
     )
@@ -2594,7 +2597,9 @@ async def list_character_sheets(
             is_active_bool = is_active
     else:
         is_active_bool = None
+    owned = await owned_entity_ids(db, principal)
     params = CharacterSheetFilter(
+        entity_ids=None if owned is None else [UUID(i) for i in owned],
         entity_id=entity_id,
         game_system_id=game_system_id,
         is_active=is_active_bool,

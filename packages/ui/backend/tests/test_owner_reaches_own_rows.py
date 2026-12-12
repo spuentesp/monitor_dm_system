@@ -60,3 +60,85 @@ def test_a_relationship_is_the_edge_its_tools_number(monkeypatch):
         with pytest.raises(own.HTTPException) as refused:
             asyncio.run(own.require_relationship_owner(MagicMock(), principal, bad))
         assert refused.value.status_code == 404
+
+
+# -- Listings called with no filter at all: they answered with every user's rows.
+
+
+def _run_list(monkeypatch, module, name, call, owned_worlds):
+    """Run a list handler as an enforced user; returns the filter it queried with."""
+    seen = MagicMock(return_value=[])
+    monkeypatch.setattr(module, name, seen)
+    principal = own.Principal(user_id=uuid4(), is_admin=False, via="session")
+    db = MagicMock(worlds_list=AsyncMock(return_value=[{"id": w} for w in owned_worlds]))
+    asyncio.run(call(principal, db))
+    return seen.call_args.args[0]
+
+
+def test_visual_identities_are_listed_for_their_owner_only(monkeypatch):
+    from monitor_ui.routers import image_assets
+
+    world, card = str(uuid4()), str(uuid4())
+    cards = MagicMock()
+    cards.find.return_value = [{"id": card}]
+    monkeypatch.setattr(own, "_characters_collection", lambda: cards)
+    params = _run_list(
+        monkeypatch,
+        image_assets,
+        "mongodb_list_visual_identities",
+        lambda p, db: image_assets.list_visual_identities(limit=50, offset=0, principal=p, db=db),
+        [world],
+    )
+    assert [str(u) for u in params.owned_universe_ids] == [world]
+    assert params.owned_character_ids == [card]
+    assert "owner_id" in cards.find.call_args.args[0]
+
+
+def test_character_sheets_are_listed_for_their_owner_only(monkeypatch):
+    from monitor_data.tools.mongodb_tools import character_sheets
+    from monitor_ui.routers import entities
+
+    entity = str(uuid4())
+    graph = MagicMock()
+    graph.execute_read.return_value = [{"id": entity}]
+    monkeypatch.setattr("monitor_data.db.neo4j.get_neo4j_client", lambda: graph)
+    params = _run_list(
+        monkeypatch,
+        character_sheets,
+        "mongodb_list_character_sheets",
+        lambda p, db: entities.list_character_sheets(principal=p, db=db),
+        ["w1"],
+    )
+    assert [str(e) for e in params.entity_ids] == [entity]
+    assert graph.execute_read.call_args.args[1] == {"owned": ["w1"]}
+
+
+def test_owning_nothing_lists_nothing(monkeypatch):
+    """An empty scope is a scope: it must never read as "no filter"."""
+    from monitor_data.schemas.character_sheets import CharacterSheetFilter
+    from monitor_data.schemas.visual_identity import VisualIdentityFilter
+    from monitor_data.tools.mongodb_tools import character_sheets, visual_identities
+
+    client = MagicMock()
+    rows = client.__getitem__.return_value
+    rows.count_documents.return_value = 0
+    monkeypatch.setattr(character_sheets, "get_mongodb_client", lambda: client)
+    monkeypatch.setattr(visual_identities, "get_mongodb_client", lambda: client)
+    character_sheets.mongodb_list_character_sheets(CharacterSheetFilter(entity_ids=[]))
+    assert rows.find.call_args.args[0] == {"$and": [{"entity_id": {"$in": []}}]}
+    visual_identities.mongodb_list_visual_identities(VisualIdentityFilter(owned_universe_ids=[], owned_character_ids=[]))
+    assert client.get_collection.return_value.find.call_args.args[0] == {
+        "$or": [{"universe_id": {"$in": []}}, {"character_id": {"$in": []}}]
+    }
+
+
+def test_random_table_entries_can_be_edited(monkeypatch):
+    from monitor_ui.routers import random_tables
+
+    monkeypatch.setattr(random_tables, "mongodb_get_random_table", lambda _: MagicMock(universe_id=uuid4()))
+    monkeypatch.setattr(random_tables, "require_universe_owner", AsyncMock())
+    update = MagicMock()
+    monkeypatch.setattr(random_tables, "mongodb_update_random_table", update)
+    body = random_tables.RandomTableUpdateRequest(entries=[{"min_roll": 1, "max_roll": 20, "value": "wolf"}])
+    asyncio.run(random_tables.update_random_table(str(uuid4()), body, principal=MagicMock(), db=MagicMock()))
+    assert update.call_args.args[1].entries[0].value == "wolf"

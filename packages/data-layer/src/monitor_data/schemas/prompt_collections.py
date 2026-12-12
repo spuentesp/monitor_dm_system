@@ -146,6 +146,9 @@ class PromptCollectionFilter(BaseModel):
     category: str | None = Field(default=None, description="e.g. 'session_zero'")
     system_id: UUID | None = None
     universe_id: UUID | None = None
+    universe_ids: list[UUID] | None = Field(
+        default=None, description="Only collections of these universes, plus unbound ones. None = unscoped"
+    )
     tag: str | None = Field(default=None, description="Match a single tag")
     include_builtin: bool = Field(default=True)
     limit: int = Field(default=50, ge=1, le=500)

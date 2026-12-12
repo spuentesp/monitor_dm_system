@@ -116,9 +116,10 @@ def mongodb_update_random_table(table_id: UUID, params: RandomTableUpdate) -> Ra
 
     update_data = params.model_dump(exclude_unset=True)
     if not update_data:
-        res = mongodb_get_random_table(table_id)
-    assert res
-    return res
+        unchanged = mongodb_get_random_table(table_id)
+        if unchanged is None:
+            raise ValueError(f"Random table {table_id} not found")
+        return unchanged
 
     update_data["updated_at"] = datetime.now(UTC)
 
@@ -132,7 +133,10 @@ def mongodb_update_random_table(table_id: UUID, params: RandomTableUpdate) -> Ra
     if result.matched_count == 0:
         raise ValueError(f"Random table {table_id} not found")
 
-    return mongodb_get_random_table(table_id)
+    updated = mongodb_get_random_table(table_id)
+    if updated is None:
+        raise ValueError(f"Random table {table_id} not found")
+    return updated
 
 
 def mongodb_delete_random_table(table_id: UUID) -> bool:
