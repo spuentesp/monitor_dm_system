@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -376,6 +377,8 @@ class TestBodyKeysAreWiredToTheirResolvers:
             "require_party_owner",
             "require_template_owner",
             "require_entities_owner",
+            "require_random_table_id_owner",
+            "require_collection_owner",
         ):
             monkeypatch.setattr(own, name, make(name))
         return c, seen
@@ -405,6 +408,43 @@ class TestBodyKeysAreWiredToTheirResolvers:
         r = c.post("/api/image/scene", json={"conversation_id": conv}, headers=_csrf(c))
         assert r.status_code == 404 and seen[-1] == ("require_conversation_owner", conv)
 
+    def test_tables_a_roll_would_follow(self, refused):
+        c, seen = refused
+        sub = str(uuid4())
+        body = {"name": "t", "entries": [{"min": 1, "max": 1, "value": "x", "subtable_id": sub}]}
+        assert c.post("/api/random-tables", json=body, headers=_csrf(c)).status_code == 404
+        assert seen == [("require_random_table_id_owner", sub)]
+
+    def test_lorebook_import_names_its_character_in_a_form(self, refused, monkeypatch):
+        """The guard cannot see a form: anyone could write lore into another
+        user's character."""
+        import monitor_ui.ownership as own
+        from monitor_ui.routers import lorebook
+
+        c, seen = refused
+        monkeypatch.setattr(lorebook, "require_playable_character", own.require_playable_character)
+        wrote = MagicMock()
+        monkeypatch.setattr(lorebook, "mongodb_create_lorebook_entry", wrote)
+        monkeypatch.setattr(lorebook, "mongodb_save_scan_config", wrote)
+        cid = str(uuid4())
+        form = {"character_id": cid, "payload": '{"entries": {}}'}
+        assert c.post("/api/lorebook/import", data=form, headers=_csrf(c)).status_code == 404
+        assert seen == [("require_playable_character", cid)] and not wrote.called
+
+    def test_a_scene_image_does_not_read_a_foreign_session(self, refused, monkeypatch):
+        from monitor_ui.routers import image_gen
+
+        c, _ = refused
+
+        async def deny(principal, session_id):
+            raise image_gen.HTTPException(status_code=404, detail="Not found")
+
+        read = MagicMock()
+        monkeypatch.setattr(image_gen, "require_chat_session_owner", deny)
+        monkeypatch.setattr(image_gen, "db_load_messages", read)
+        r = c.post("/api/image/scene", json={"session_id": str(uuid4())}, headers=_csrf(c))
+        assert r.status_code == 404 and not read.called
+
     @pytest.mark.parametrize(
         ("path", "key", "resolver"),
         [
@@ -417,6 +457,7 @@ class TestBodyKeysAreWiredToTheirResolvers:
             ("/api/gm/handouts", "focus_entity_id", "require_entities_owner"),
             ("/api/templates", "parent_template_id", "require_template_owner"),
             ("/api/entities/characters/start", "persona_character_id", "require_playable_character"),
+            ("/api/chat", "authored_prompt_collection_id", "require_collection_owner"),
         ],
     )
     def test_ids_that_ride_along_with_an_owned_world(self, refused, path, key, resolver):

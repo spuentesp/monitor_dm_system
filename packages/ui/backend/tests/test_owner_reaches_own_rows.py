@@ -1,4 +1,4 @@
-"""An ownership check must admit the owner. These two refused everyone, and the
+"""An ownership check must admit the owner. These refused everyone, and the
 fakes used elsewhere returned the rows the checks wrongly expected (SYS-6)."""
 
 from __future__ import annotations
@@ -43,3 +43,20 @@ def test_a_sheet_is_found_by_the_field_it_is_stored_under(monkeypatch):
     principal = own.Principal(user_id=uuid4(), is_admin=False, via="session")
     asyncio.run(own.require_sheet_owner(MagicMock(), principal, sheet))
     assert check.await_args.args[2] == entity
+
+
+def test_a_relationship_is_the_edge_its_tools_number(monkeypatch):
+    graph = MagicMock()
+    graph.execute_read.return_value = [{"fid": "a", "tid": "b"}]
+    monkeypatch.setattr("monitor_data.db.neo4j.get_neo4j_client", lambda: graph)
+    check = AsyncMock()
+    monkeypatch.setattr(own, "require_entities_owner", check)
+    principal = own.Principal(user_id=uuid4(), is_admin=False, via="session")
+    asyncio.run(own.require_relationship_owner(MagicMock(), principal, "42"))
+    query, params = graph.execute_read.call_args.args
+    assert "id(r) = $id" in query and params == {"id": 42}
+    assert check.await_args.args[2] == ["a", "b"]
+    for bad in ("abc", "-1", "9" * 30):
+        with pytest.raises(own.HTTPException) as refused:
+            asyncio.run(own.require_relationship_owner(MagicMock(), principal, bad))
+        assert refused.value.status_code == 404

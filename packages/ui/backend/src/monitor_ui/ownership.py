@@ -519,6 +519,18 @@ async def require_random_table_owner(
         await require_admin(principal)
 
 
+async def require_random_table_id_owner(db: PostgresClient, principal: Principal, table_id: str) -> None:
+    """``require_random_table_owner`` for a table named by id in a body."""
+    if _is_local_mode(principal):
+        return
+    from monitor_data.tools.mongodb_tools import mongodb_get_random_table
+
+    table = mongodb_get_random_table(UUID(_uuid_or_404(table_id)))
+    if table is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    await require_random_table_owner(db, principal, table)
+
+
 async def require_tone_library_owner(
     db: PostgresClient, principal: Principal, library: Any, *, write: bool = False
 ) -> None:
@@ -615,14 +627,20 @@ async def require_event_owner(db: PostgresClient, principal: Principal, event_id
 
 
 async def require_relationship_owner(db: PostgresClient, principal: Principal, relationship_id: str) -> None:
-    """Relationships inherit ownership through either endpoint entity."""
+    """Relationships inherit ownership through both endpoint entities.
+
+    They are edges named by Neo4j's numeric id, as the relationship tools
+    return them; there is no Relationship node to look up.
+    """
     if _is_local_mode(principal):
         return
     from monitor_data.db.neo4j import get_neo4j_client
 
+    if not (relationship_id.isascii() and relationship_id.isdigit() and len(relationship_id) < 19):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     rows = get_neo4j_client().execute_read(
-        "MATCH (r:Relationship {id: $id}) RETURN r.from_entity_id AS fid, r.to_entity_id AS tid",
-        {"id": _uuid_or_404(relationship_id)},
+        "MATCH (a:Entity)-[r]->(b:Entity) WHERE id(r) = $id RETURN a.id AS fid, b.id AS tid",
+        {"id": int(relationship_id)},
     )
     if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
@@ -749,6 +767,8 @@ _BODY_ANY_DEPTH_KEYS = (
     "party_id",
     "parent_template_id",
     "existing_entity_id",
+    "table_id",
+    "subtable_id",
 )
 _BODY_TOP_LEVEL_KEYS = (
     "entity_id",
@@ -764,6 +784,7 @@ _BODY_TOP_LEVEL_KEYS = (
     "conversation_id",
     "pack_ids",
     "scene_ids",
+    "authored_prompt_collection_id",
 )
 _BODY_ENTITY_KEYS = (
     "entity_id",
@@ -834,6 +855,12 @@ async def _guard_body_ids(request: Request, db: PostgresClient, principal: Princ
         await require_party_owner(db, principal, _uuid_or_404(party_id))
     for template_id in sorted(found.get("parent_template_id", ())):
         await require_template_owner(db, principal, _uuid_or_404(template_id))
+    # A roll follows these into the other table, and session zero reads the
+    # collection's questions aloud.
+    for table_id in sorted(found.get("table_id", set()) | found.get("subtable_id", set())):
+        await require_random_table_id_owner(db, principal, table_id)
+    for collection_id in sorted(found.get("authored_prompt_collection_id", ())):
+        await require_collection_owner(db, principal, collection_id)
     entity_ids = {v for key in _BODY_ENTITY_KEYS for v in found.get(key, ())}
     if entity_ids:
         await require_entities_owner(db, principal, entity_ids)
