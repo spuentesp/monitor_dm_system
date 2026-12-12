@@ -144,14 +144,22 @@ async def _universe_of_story(story_id: str | UUID) -> str | None:
 
 
 async def _universe_of_scene(scene_id: str | UUID) -> str | None:
-    """Resolve a Scene node's universe_id from Neo4j (None if missing)."""
+    """Resolve a scene's universe_id (None if missing).
+
+    Play writes scenes to Mongo only; a Neo4j Scene node is the exception. With
+    the graph lookup alone, owners got a 404 on their own scenes.
+    """
+    from monitor_data.db.mongodb import get_mongodb_client
     from monitor_data.db.neo4j import get_neo4j_client
 
     rows = get_neo4j_client().execute_read(
         "MATCH (sc:Scene {id: $id}) RETURN sc.universe_id AS uid",
         {"id": str(scene_id)},
     )
-    return rows[0]["uid"] if rows else None
+    if rows and rows[0]["uid"]:
+        return str(rows[0]["uid"])
+    doc = get_mongodb_client().get_collection("scenes").find_one({"scene_id": str(scene_id)}, {"universe_id": 1})
+    return str(doc["universe_id"]) if isinstance(doc, dict) and doc.get("universe_id") else None
 
 
 async def require_story_owner(db: PostgresClient, principal: Principal, story_id: str | UUID) -> None:
@@ -180,7 +188,7 @@ async def require_play_session_owner(db: PostgresClient, principal: Principal, s
         return
     from monitor_data.tools.mongodb_tools.play_sessions import mongodb_get_play_session
 
-    session = mongodb_get_play_session(UUID(str(session_id)))
+    session = mongodb_get_play_session(UUID(_uuid_or_404(session_id)))
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     await require_universe_owner(db, principal, session.universe_id)
@@ -325,7 +333,7 @@ async def require_ingestion_job_owner(db: PostgresClient, principal: Principal, 
         return
     from monitor_data.tools.mongodb_tools import mongodb_get_ingestion_job
 
-    job = mongodb_get_ingestion_job(UUID(str(job_id)))
+    job = mongodb_get_ingestion_job(UUID(_uuid_or_404(job_id)))
     if job is None or getattr(job, "owner_id", None) != str(principal.user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
 
@@ -361,7 +369,7 @@ async def require_pack_owner(db: PostgresClient, principal: Principal, pack_id: 
         return
     from monitor_data.tools.mongodb_tools import mongodb_get_knowledge_pack
 
-    pack = mongodb_get_knowledge_pack(UUID(str(pack_id)))
+    pack = mongodb_get_knowledge_pack(UUID(_uuid_or_404(pack_id)))
     if pack is None or pack.owner_id != str(principal.user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
 
@@ -373,7 +381,7 @@ async def require_party_owner(db: PostgresClient, principal: Principal, party_id
     from monitor_data.schemas.parties import PartyFilter
     from monitor_data.tools.neo4j_tools.parties import neo4j_list_parties
 
-    rows = neo4j_list_parties(PartyFilter(party_id=UUID(str(party_id)), limit=1))
+    rows = neo4j_list_parties(PartyFilter(party_id=UUID(_uuid_or_404(party_id)), limit=1))
     if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     await require_story_owner(db, principal, rows[0].story_id)
@@ -390,7 +398,7 @@ async def require_proposal_owner(db: PostgresClient, principal: Principal, propo
         mongodb_get_proposed_change,
     )
 
-    proposal = mongodb_get_proposed_change(UUID(str(proposal_id)))
+    proposal = mongodb_get_proposed_change(UUID(_uuid_or_404(proposal_id)))
     if proposal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     if proposal.scene_id is not None:
@@ -461,8 +469,14 @@ async def require_asset_id_owner(db: PostgresClient, principal: Principal, asset
         return
     from monitor_data.tools.mongodb_tools.generated_assets import mongodb_get_generated_asset
 
-    asset = mongodb_get_generated_asset(UUID(str(asset_id)))
+    asset = mongodb_get_generated_asset(UUID(_uuid_or_404(asset_id)))
     if asset is None:
+        # /ingest/assets/{asset_id} names an uploaded file, which carries its owner.
+        from monitor_data.db.mongodb import get_mongodb_client
+
+        upload = get_mongodb_client().get_collection("binary_assets").find_one({"_id": _uuid_or_404(asset_id)})
+        if isinstance(upload, dict) and upload.get("owner_id") == str(principal.user_id):
+            return
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     await require_asset_owner(db, principal, asset)
 
@@ -478,7 +492,7 @@ async def require_collection_owner(
     from monitor_data.tools.mongodb_tools.prompt_collections import mongodb_get_prompt_collection
     from monitor_ui.auth import require_admin
 
-    collection = mongodb_get_prompt_collection(UUID(str(collection_id)))
+    collection = mongodb_get_prompt_collection(UUID(_uuid_or_404(collection_id)))
     if collection is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     uid = getattr(collection, "universe_id", None)
@@ -621,7 +635,7 @@ async def require_sheet_owner(db: PostgresClient, principal: Principal, sheet_id
         return
     from monitor_data.db.mongodb import get_mongodb_client
 
-    doc = get_mongodb_client().get_collection("character_sheets").find_one({"id": _uuid_or_404(sheet_id)})
+    doc = get_mongodb_client().get_collection("character_sheets").find_one({"sheet_id": _uuid_or_404(sheet_id)})
     if doc is None or not doc.get("entity_id"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     await require_entity_owner(db, principal, doc["entity_id"])
@@ -698,6 +712,7 @@ _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
     # the lorebook resolver above.
     "log_entry_id": require_session_log_entry_owner,
     "template_id": require_template_owner,
+    "parent_template_id": require_template_owner,
     "asset_id": require_asset_id_owner,
     "collection_id": require_collection_owner,
     "mv_id": require_multiverse_owner,
@@ -712,20 +727,54 @@ _SCOPE_RESOLVERS: dict[str, Callable[..., Awaitable[Any]]] = {
 # 2026-12-01: any user could create entities in another user's universe, read
 # another user's character through the portrait route, and accept or reject
 # another user's proposals). Each key is checked only where its meaning is
-# unambiguous: world/pack/proposal ids at any depth (``{"entities": [{
-# "universe_id": ...}]}``, ``{"actions": [{"proposal_id": ...}]}``); entity,
+# unambiguous: world/pack/proposal/story/scene ids at any depth (``{"entities":
+# [{"universe_id": ...}]}``, ``{"actions": [{"proposal_id": ...}]}``); entity,
 # character and conversation ids only at the top level, because deeper ones
 # can be free-form (an ad-hoc combatant is not a graph entity).
-_BODY_ANY_DEPTH_KEYS = ("universe_id", "multiverse_id", "pack_id", "proposal_id")
+#
+# An id that rides along with an owned ``universe_id`` counts too: handlers
+# checked the world and then loaded the story, focus entity, party or parent
+# template beside it unchecked, so a caller could pair their own world with
+# another user's story (live mixed-ownership sweep, 2026-12-12).
+#
+# ``session_id`` is absent on purpose: combat sessions are keyed by (universe,
+# client-chosen key), so it does not always name a stored chat session.
+_BODY_ANY_DEPTH_KEYS = (
+    "universe_id",
+    "multiverse_id",
+    "pack_id",
+    "proposal_id",
+    "story_id",
+    "scene_id",
+    "party_id",
+    "parent_template_id",
+    "existing_entity_id",
+)
 _BODY_TOP_LEVEL_KEYS = (
     "entity_id",
     "entity_ids",
     "from_id",
     "to_id",
+    "focus_entity_id",
+    "source_entity_id",
     "character_id",
+    "character_ids",
+    "persona_character_id",
+    "scope_character_id",
     "conversation_id",
     "pack_ids",
+    "scene_ids",
 )
+_BODY_ENTITY_KEYS = (
+    "entity_id",
+    "entity_ids",
+    "from_id",
+    "to_id",
+    "focus_entity_id",
+    "source_entity_id",
+    "existing_entity_id",
+)
+_BODY_CHARACTER_KEYS = ("character_id", "character_ids", "persona_character_id", "scope_character_id")
 _BODY_MAX_DEPTH = 5
 _BODY_MAX_IDS = 500
 
@@ -777,10 +826,18 @@ async def _guard_body_ids(request: Request, db: PostgresClient, principal: Princ
         await require_pack_owner(db, principal, _uuid_or_404(pack_id))
     for proposal_id in sorted(found.get("proposal_id", ())):
         await require_proposal_owner(db, principal, _uuid_or_404(proposal_id))
-    entity_ids = {v for key in ("entity_id", "entity_ids", "from_id", "to_id") for v in found.get(key, ())}
+    for story_id in sorted(found.get("story_id", ())):
+        await require_story_owner(db, principal, _uuid_or_404(story_id))
+    for scene_id in sorted(found.get("scene_id", set()) | found.get("scene_ids", set())):
+        await require_scene_owner(db, principal, _uuid_or_404(scene_id))
+    for party_id in sorted(found.get("party_id", ())):
+        await require_party_owner(db, principal, _uuid_or_404(party_id))
+    for template_id in sorted(found.get("parent_template_id", ())):
+        await require_template_owner(db, principal, _uuid_or_404(template_id))
+    entity_ids = {v for key in _BODY_ENTITY_KEYS for v in found.get(key, ())}
     if entity_ids:
         await require_entities_owner(db, principal, entity_ids)
-    for character_id in sorted(found.get("character_id", ())):
+    for character_id in sorted({v for key in _BODY_CHARACTER_KEYS for v in found.get(key, ())}):
         await require_playable_character(db, principal, character_id)
     for conversation_id in sorted(found.get("conversation_id", ())):
         await require_conversation_owner(db, principal, conversation_id)

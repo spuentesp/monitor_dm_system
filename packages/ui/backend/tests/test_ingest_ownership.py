@@ -348,3 +348,69 @@ class TestIngestJobOwnerRule:
         res = client.get(f"/api/ingest/jobs/{job.job_id}")
         assert res.status_code == 200, res.text
         assert res.json()["owner_id"] == user["id"]
+
+
+class TestBinaryAssetsBelongToTheirUploader:
+    """Uploaded files carried no owner and the listing had no owner filter; only
+    an unrelated crash kept it from returning every user's files (SYS-6)."""
+
+    @pytest.fixture
+    def stores(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        assets = MagicMock()
+        assets.count_documents.return_value = 0
+        assets.find.return_value.sort.return_value.skip.return_value.limit.return_value = iter([])
+        mongo = MagicMock()
+        mongo.get_collection.return_value = assets
+        minio = MagicMock(upload=AsyncMock(), presigned_url=AsyncMock(return_value="http://x"))
+        monkeypatch.setattr(ingest_mod, "get_mongodb_client", lambda: mongo)
+        monkeypatch.setattr(ingest_mod, "get_minio_client", lambda: minio)
+        monkeypatch.setattr("monitor_data.db.mongodb.get_mongodb_client", lambda: mongo)
+        return assets, minio
+
+    def test_the_list_is_scoped_to_the_caller(self, client, stores):
+        assets, _ = stores
+        user = _signup(client, "a@example.com", "asset-a")
+        response = client.get("/api/ingest/assets")
+        assert response.status_code == 200, response.text
+        assert assets.find.call_args.args[0]["owner_id"] == user["id"]
+
+    def test_an_upload_is_stamped_with_its_owner(self, client, stores):
+        assets, _ = stores
+        user = _signup(client, "b@example.com", "asset-b")
+        response = client.post(
+            "/api/ingest/assets/upload",
+            files={"file": ("map.png", b"x", "image/png")},
+            headers={"X-CSRF-Token": client.cookies["monitor_csrf"]},
+        )
+        assert response.status_code == 201, response.text
+        assert assets.insert_one.call_args.args[0]["owner_id"] == user["id"]
+
+    def test_an_upload_into_a_foreign_world_is_refused(self, client, stores):
+        assets, minio = stores
+        _signup(client, "c@example.com", "asset-c")
+        response = client.post(
+            "/api/ingest/assets/upload",
+            files={"file": ("map.png", b"x", "image/png")},
+            data={"universe_id": str(uuid4())},
+            headers={"X-CSRF-Token": client.cookies["monitor_csrf"]},
+        )
+        assert response.status_code == 404
+        minio.upload.assert_not_called()
+        assets.insert_one.assert_not_called()
+
+    @pytest.mark.parametrize(("owned", "status"), [(True, 200), (False, 404)])
+    def test_one_asset_opens_only_for_its_uploader(self, client, stores, monkeypatch, owned, status):
+        assets, _ = stores
+        user = _signup(client, "d@example.com", "asset-d")
+        monkeypatch.setattr(
+            "monitor_data.tools.mongodb_tools.generated_assets.mongodb_get_generated_asset", lambda _id: None
+        )
+        asset_id = str(uuid4())
+        assets.find_one.return_value = {
+            "_id": asset_id,
+            "object_key": "k",
+            "owner_id": user["id"] if owned else str(uuid4()),
+        }
+        assert client.get(f"/api/ingest/assets/{asset_id}").status_code == status

@@ -12,7 +12,7 @@ IMPORTS FROM: data-layer only
 from __future__ import annotations
 
 import random
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -75,12 +75,12 @@ async def get_template(
     db: PostgresClient = Depends(get_postgres),
 ) -> EntityTemplateResponse:
     """Get a specific entity template by ID (universe owner only)."""
-    template = await require_template_owner(db, principal, template_id)
-    if template is None:
-        template = mongodb_get_entity_template(template_id)
+    await require_template_owner(db, principal, template_id)
+    # The guard also accepts character templates, which these routes do not serve.
+    template = mongodb_get_entity_template(template_id)
     if not template:
         raise HTTPException(status_code=404, detail=f"Template {template_id} not found")
-    return cast("EntityTemplateResponse", template)
+    return template
 
 
 @router.get("/templates", response_model=EntityTemplateListResponse)
@@ -274,9 +274,9 @@ async def instantiate_template(
             status_code=400,
             detail="Body template_id does not match path template_id",
         )
-    template = await require_template_owner(db, principal, template_id)
-    if template is None:
-        template = mongodb_get_entity_template(template_id)
+    await require_template_owner(db, principal, template_id)
+    # The guard also accepts character templates, which these routes do not serve.
+    template = mongodb_get_entity_template(template_id)
     if not template:
         raise HTTPException(status_code=404, detail=f"Template {template_id} not found")
 
