@@ -197,7 +197,7 @@ def seed_user(client: Any, user_id: str, text: str, problems: list[str]) -> dict
     post(
         "table_id",
         "/api/random-tables",
-        {"name": text, "universe_id": uni, "dice_formula": "1d1", "entries": [{"min_roll": 1, "max_roll": 1, "value": text}]},
+        {"name": text, "universe_id": uni, "dice_formula": "1d20", "entries": [{"min_roll": 1, "max_roll": 20, "value": text}]},
         "table_id",
         "id",
     )

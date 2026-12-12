@@ -217,3 +217,31 @@ def test_a_bucket_nothing_was_uploaded_to_is_empty(code: str, expected: list[str
             asyncio.run(client.list_keys("x/"))
     else:
         assert asyncio.run(client.list_keys("x/")) == expected
+
+
+def test_a_fork_copies_the_entities_create_wrote() -> None:
+    """It looked for an edge nothing writes, so every fork came out empty."""
+    from monitor_data.tools.neo4j_tools import core
+
+    old = str(uuid4())
+    client = MagicMock()
+    client.execute_read.side_effect = lambda q, _: (
+        [{"e": {"id": old, "name": "Ana", "is_archetype": False}}] if "HAS_ENTITY" in q and "RETURN e" in q else []
+    )
+    with (
+        patch.object(core, "get_neo4j_client", return_value=client),
+        patch.object(core, "neo4j_get_universe", return_value=MagicMock()),
+    ):
+        result = core.neo4j_fork_universe(uuid4(), "fork")
+    assert result["entities_cloned"] == 1
+    clone = client.execute_write.call_args.args[1]["props"]
+    assert clone["name"] == "Ana" and clone["id"] != old and clone["universe_id"] == result["new_universe_id"]
+
+
+def test_deleting_a_world_reaches_the_entities_create_wrote() -> None:
+    from monitor_data.tools.neo4j_tools import core
+
+    client = MagicMock()
+    with patch.object(core, "get_neo4j_client", return_value=client), patch.object(core, "verify_node_exists"):
+        core.neo4j_delete_universe(uuid4(), force=True)
+    assert "HAS_ENTITY" in client.execute_write.call_args.args[0]
