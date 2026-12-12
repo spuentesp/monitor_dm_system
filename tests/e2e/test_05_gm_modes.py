@@ -44,16 +44,7 @@ def ui_client():
         if not task.done():
             task.cancel()
     chat_router._WS_FANOUT_TASKS.clear()
-    modes_router._ACTIVE.clear()
-    modes_router._ACTIVE.update(
-        {
-            "mode_id": "autonomous_gm",
-            "world_id": None,
-            "character_id": None,
-            "tone": "dramatic",
-            "context_depth": "standard",
-        }
-    )
+    modes_router._ACTIVE_BY_USER.clear()
 
     with TestClient(app) as client:
         yield client
