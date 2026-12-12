@@ -125,6 +125,7 @@ AUTHORITY_MATRIX = {
     "neo4j_batch_delete_entities": ["CanonKeeper"],
     "neo4j_save_template": ["CanonKeeper"],
     "neo4j_get_universe_state": ["*"],
+    "neo4j_export_world_canon": ["*"],  # read-only; marketplace world export (MP-10)
     # =========================================================================
     # MONGODB OPERATIONS - Scenes
     # =========================================================================

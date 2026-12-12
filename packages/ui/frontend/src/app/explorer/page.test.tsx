@@ -272,3 +272,39 @@ describe("Explorer — edge context menu", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not resolve/i);
   });
 });
+
+describe("Explorer — add node", () => {
+  it("sends the description with the new entity", async () => {
+    const user = userEvent.setup();
+    const create = vi.spyOn(entitiesApi, "createEntity").mockResolvedValue({ id: "e-9" } as never);
+    renderPage();
+    await screen.findByTestId("edge-rel-42");
+
+    await user.click(screen.getByRole("button", { name: /add node/i }));
+    await user.type(screen.getByPlaceholderText(/Iron Brotherhood/), "Old Wick");
+    await user.type(screen.getByLabelText(/Description \(optional\)/), "Lights the lamps at dusk");
+    await user.click(screen.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ universe_id: "u-1", name: "Old Wick", description: "Lights the lamps at dusk" }),
+      ),
+    );
+  });
+
+  it("shows the API's message, not raw JSON, when creation fails", async () => {
+    const user = userEvent.setup();
+    const { ApiError } = await import("@/lib/api");
+    vi.spyOn(entitiesApi, "createEntity").mockRejectedValue(new ApiError(404, '{"detail":"Not found"}'));
+    renderPage();
+    await screen.findByTestId("edge-rel-42");
+
+    await user.click(screen.getByRole("button", { name: /add node/i }));
+    await user.type(screen.getByPlaceholderText(/Iron Brotherhood/), "Old Wick");
+    await user.click(screen.getByRole("button", { name: /^create$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Not found");
+    expect(alert.textContent).not.toContain("{");
+  });
+});

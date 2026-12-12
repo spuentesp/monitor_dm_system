@@ -1353,8 +1353,8 @@ def neo4j_list_axioms(filters: AxiomFilter) -> list[AxiomResponse]:
 
     query = f"""
     MATCH (a:Axiom)
-    OPTIONAL MATCH (a)-[:SUPPORTED_BY]->(s:Source)
     {where_str}
+    OPTIONAL MATCH (a)-[:SUPPORTED_BY]->(s:Source)
     RETURN a, collect(s.id) AS source_ids
     ORDER BY a.created_at DESC
     SKIP $offset

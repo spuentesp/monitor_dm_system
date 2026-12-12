@@ -730,11 +730,7 @@ class PostgresClient:
                     self._pool = cached
                     self._pool_loop = running
                     return
-                pool = await asyncpg.create_pool(
-                    self._dsn,
-                    min_size=self._min_size,
-                    max_size=self._max_size,
-                )
+                pool = await self._create_pool()
                 self._pools_by_loop[running] = pool
                 self._pool = pool
                 self._pool_loop = running
@@ -743,15 +739,26 @@ class PostgresClient:
                 return
 
         if self._pool is None:
-            pool = await asyncpg.create_pool(
-                self._dsn,
-                min_size=self._min_size,
-                max_size=self._max_size,
-            )
+            pool = await self._create_pool()
             self._pool = pool
             self._pool_loop = None
             if not self._schema_applied:
                 await self._apply_schema(pool)
+
+    def _pool_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for ``asyncpg.create_pool``.
+
+        ``POSTGRES_STATEMENT_CACHE_SIZE=0`` disables asyncpg's prepared-statement
+        cache, which a transaction-mode PgBouncer (Fly Managed Postgres' pooled
+        endpoint) cannot serve (SYS-5).
+        """
+        kwargs: dict[str, Any] = {"min_size": self._min_size, "max_size": self._max_size}
+        if settings.postgres_statement_cache_size is not None:
+            kwargs["statement_cache_size"] = settings.postgres_statement_cache_size
+        return kwargs
+
+    async def _create_pool(self) -> asyncpg.Pool:
+        return await asyncpg.create_pool(self._dsn, **self._pool_kwargs())
 
     async def close(self) -> None:
         """Close all pooled connections gracefully."""

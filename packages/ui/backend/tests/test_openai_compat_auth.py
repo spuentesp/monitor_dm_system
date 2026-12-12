@@ -132,6 +132,11 @@ class TestOpenAICompatAuth:
             return SimpleNamespace(status_code=200)
 
         monkeypatch.setattr(oa_mod, "_session_non_stream", fake_session)
+        # The router guard also accepts a character_id that is a world entity in
+        # an owned universe; an id that is no card falls through to that lookup.
+        import monitor_ui.ownership as ownership_mod
+
+        monkeypatch.setattr(ownership_mod, "_universes_of_entities", lambda ids: {})
 
         body = {"model": "m", "messages": [{"role": "user", "content": "hi"}], "character_id": mine}
         r = client.post("/api/v1/chat/completions", json=body, headers=_bearer(token))

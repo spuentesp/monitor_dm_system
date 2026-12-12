@@ -3,7 +3,7 @@
 // with delete, and graduating a light chat into a guided-start campaign.
 // Endpoint handlers live in monitor_ui.routers.light_rp.
 
-import { apiUrl, req } from "./api";
+import { apiUrl, csrfHeaderFor, req } from "./api";
 
 export interface UniverseCharacter {
   entity_id: string;
@@ -105,7 +105,7 @@ export const lightRpApi = {
       apiUrl(`/entities/characters/${characterId}/conversations/${conversationId}/send-stream`),
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...csrfHeaderFor("POST") },
         body: JSON.stringify({
           text,
           include_cross_incarnation: options?.include_cross_incarnation ?? false,

@@ -158,9 +158,18 @@ class Settings(BaseSettings):
     postgres_user: str = Field(default="monitor", alias="POSTGRES_USER")
     postgres_password: str = Field(default="monitor-dev-postgres", alias="POSTGRES_PASSWORD")
     postgres_db: str = Field(default="monitor", alias="POSTGRES_DB")
+    # A full connection URL (e.g. the one `fly mpg attach` sets) wins over the
+    # POSTGRES_* fields above when present (SYS-5).
+    database_url: str | None = Field(default=None, alias="DATABASE_URL")
+    # asyncpg's prepared-statement cache breaks behind a transaction-mode
+    # PgBouncer (Fly Managed Postgres' pooled endpoint): set 0 there.
+    # None keeps asyncpg's default.
+    postgres_statement_cache_size: int | None = Field(default=None, alias="POSTGRES_STATEMENT_CACHE_SIZE", ge=0)
 
     @property
     def postgres_dsn(self) -> str:
+        if self.database_url and self.database_url.strip():
+            return self.database_url.strip()
         return (
             f"postgresql://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"

@@ -21,7 +21,7 @@ Welcome to the MONITOR Agent Documentation. This structure is designed to be hig
 - [MCP Transport](./2_architecture/mcp_transport.md): How agents communicate with data.
 
 ### Current architecture deep-dives (authoritative)
-- [Project Status](./STATUS.md): **Canonical what-is-done / what-is-not**, verified against code (2026-07-23).
+- [Project Status](./STATUS.md): **Canonical what-is-done / what-is-not**, verified against code (features 2026-11-09, quality gates 2026-11-30).
 - [Gap Remediation Plan](./architecture/GAP_REMEDIATION_PLAN.md): Plan addressing every verified open gap (G-1 to G-9).
 - [GM Assistant Mode Plan](./architecture/GM_ASSISTANT_MODE_PLAN.md): Full implementation plan for the Co-Pilot mode (supersedes G-5).
 - [Forge Mode Plan](./architecture/FORGE_MODE_PLAN.md): Full implementation plan for the World Design / authoring mode.
@@ -35,6 +35,8 @@ Welcome to the MONITOR Agent Documentation. This structure is designed to be hig
 - [Ingestion Pipeline Audit](./architecture/INGESTION_PIPELINE_AUDIT.md): Findings + remediation plan for game-system ingestion and character-creation parsing (silent degenerate extraction, missing provenance, step_type mislabeling).
 - [Multi-Tenancy Plan](./architecture/MULTI_TENANCY_PLAN.md): Phase 1 of multi-user support — per-account private campaigns, public template/character-card gallery, and the auth/ownership model needed to get there; preserves the seam for a later multiplayer phase.
 - [Multi-Tenancy Implementation Plan](./architecture/MULTI_TENANCY_IMPLEMENTATION.md): The executable version of that plan — per-phase tasks, file anchors, tests, rollout order and verification gates.
+- [Marketplace Plan](./architecture/MARKETPLACE_PLAN.md): Publish worlds, characters and character templates as frozen listings that other users import as their own copies (MP-10, MP-11; in progress).
+- [Shared Worlds Plan](./architecture/SHARED_WORLDS_PLAN.md): Co-GM sharing via memberships — deferred in favour of the marketplace.
 
 ## 3. Loops & Systems (Dynamic Behaviors)
 - [Scene Loop](./3_loops_and_systems/scene_loop.md): Turn-by-turn resolution.
@@ -55,6 +57,7 @@ Welcome to the MONITOR Agent Documentation. This structure is designed to be hig
 - [Database Cluster](./5_infrastructure/database_cluster.md): The docker-compose setup.
 - [Observability](./5_infrastructure/observability.md): Structlog and tracing.
 - [Lain MCP Proxy](./5_infrastructure/lain_mcp_proxy.md): How Lain integrates.
+- [Deploy to Fly.io](./5_infrastructure/fly_deploy.md): App layout, secrets, first-run setup, verification and known limits for the hosted deploy.
 
 ## 6. Reference & Guides
 - [Gameplay Examples & GM Craft](./6_reference/_index.md): Narrative examples and design principles.

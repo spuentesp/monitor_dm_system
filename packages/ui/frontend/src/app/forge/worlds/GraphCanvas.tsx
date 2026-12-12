@@ -98,7 +98,7 @@ export function GraphCanvas({
       nodeTypes={nodeTypes}
       colorMode="dark"
       fitView
-      fitViewOptions={{ padding: 0.15 }}
+      fitViewOptions={{ padding: 0.25 }}
       defaultEdgeOptions={{
         style: { stroke: "rgba(0, 212, 255, 0.35)", strokeWidth: 1.5 },
         labelStyle: { fill: "#64748b", fontSize: 10 },
@@ -127,7 +127,8 @@ export function GraphCanvas({
           return colors[k as GraphNodeKind] ?? "rgba(100,116,139,0.45)";
         }}
         maskColor="rgba(5,5,14,0.88)"
-        style={{ borderRadius: 8 }}
+        // Small and see-through so it never hides the nodes behind it.
+        style={{ borderRadius: 8, width: 120, height: 80, opacity: 0.85 }}
       />
     </ReactFlow>
   );

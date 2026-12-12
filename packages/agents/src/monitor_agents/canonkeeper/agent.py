@@ -1091,6 +1091,22 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     )
         return flags
 
+    async def import_world_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        universe_id: UUID,
+        listing_id: str,
+    ) -> dict[str, Any]:
+        """Commit a marketplace world payload into a new universe (MP-11).
+
+        Authority: CanonKeeper only. Imported canon is committed directly
+        (marketplace plan D4); see ``canonkeeper.world_import``.
+        """
+        from monitor_agents.canonkeeper.world_import import import_world_payload
+
+        return await import_world_payload(self, payload, universe_id=universe_id, listing_id=listing_id)
+
     async def apply_pack_to_universe(
         self,
         pack_id: UUID,

@@ -1,0 +1,28 @@
+# Neo4j 5 Community on Fly.io (SYS-5). Private only: bolt at monitor-dm-neo4j.internal:7687.
+# Secret: NEO4J_AUTH = "neo4j/<password>" (applied on first boot of an empty volume).
+#
+#   fly volumes create neo4j_data --size 10 -a monitor-dm-neo4j --region iad
+#   fly deploy --config deploy/fly/neo4j/fly.toml --ha=false
+
+app = "monitor-dm-neo4j"
+primary_region = "iad"
+
+[build]
+  image = "neo4j:5.15-community"
+
+[env]
+  # Fly's private network is IPv6.
+  NEO4J_server_default__listen__address = "::"
+  NEO4J_server_default__advertised__address = "monitor-dm-neo4j.internal"
+  # Sized for a 2 GB machine: heap + pagecache leave ~0.5 GB for the OS/JVM.
+  NEO4J_server_memory_heap_initial__size = "512m"
+  NEO4J_server_memory_heap_max__size = "768m"
+  NEO4J_server_memory_pagecache_size = "512m"
+
+[mounts]
+  source = "neo4j_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"

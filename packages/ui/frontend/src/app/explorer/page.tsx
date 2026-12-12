@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { DialogFooter, DialogShell } from "@/components/DialogShell";
 import { entitiesApi, graphApi, universesApi } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import type {
   EntityRelationship,
   GraphNodeData,
@@ -443,6 +444,7 @@ function ExplorerPageInner() {
   const [showAddNode, setShowAddNode] = useState(false);
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<string>(ENTITY_TYPES[0].id);
+  const [newDescription, setNewDescription] = useState("");
 
   const createNode = useMutation({
     mutationFn: () =>
@@ -450,10 +452,12 @@ function ExplorerPageInner() {
         universe_id: universeId!,
         name: newName.trim(),
         entity_type: newType,
+        description: newDescription.trim() || undefined,
       }),
     onSuccess: () => {
       setShowAddNode(false);
       setNewName("");
+      setNewDescription("");
       qc.invalidateQueries({ queryKey: ["universeGraph", universeId] });
       graphQ.refetch();
     },
@@ -465,19 +469,19 @@ function ExplorerPageInner() {
       <header className="border-b border-border bg-bg-card/40 backdrop-blur p-4">
         <div className="max-w-7xl mx-auto flex flex-wrap items-end gap-4">
           <div className="flex items-center gap-3 mr-auto">
-            <Compass className="h-5 w-5 text-accent-primary" />
+            <Compass className="h-5 w-5 text-cyan-400" />
             <div>
-              <h1 className="text-lg font-semibold text-fg-primary">Graph Explorer</h1>
-              <p className="text-xs text-fg-muted">
-                Q-11: drill into a universe to see entities and their relationships
+              <h1 className="text-lg font-semibold text-slate-100">Graph Explorer</h1>
+              <p className="text-xs text-slate-500">
+                Drill into a universe to see its entities and how they relate
               </p>
             </div>
           </div>
 
           <div>
-            <label className="block text-[10px] text-fg-muted mb-0.5">Multiverse</label>
+            <label className="block text-[10px] text-slate-500 mb-0.5">Multiverse</label>
             <select
-              className="select text-sm w-44"
+              className="input-cyber text-sm w-44"
               value={multiverseId ?? ""}
               onChange={(e) => {
                 setMultiverseId(e.target.value || null);
@@ -494,9 +498,9 @@ function ExplorerPageInner() {
           </div>
 
           <div>
-            <label className="block text-[10px] text-fg-muted mb-0.5">Universe</label>
+            <label className="block text-[10px] text-slate-500 mb-0.5">Universe</label>
             <select
-              className="select text-sm w-56"
+              className="input-cyber text-sm w-56"
               value={universeId ?? ""}
               onChange={(e) => {
                 setUniverseId(e.target.value || null);
@@ -516,7 +520,7 @@ function ExplorerPageInner() {
 
         {/* Filter row */}
         <div className="max-w-7xl mx-auto mt-3 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
             <Filter className="h-3.5 w-3.5" /> Entity types:
           </div>
           {ENTITY_TYPES.map((t) => {
@@ -526,7 +530,7 @@ function ExplorerPageInner() {
                 key={t.id}
                 className={cn(
                   "btn-ghost text-xs py-1 px-2",
-                  on && "bg-accent-primary/20 text-accent-primary",
+                  on && "bg-cyan-500/20 text-cyan-400",
                 )}
                 onClick={() =>
                   setEnabledTypes((prev) => {
@@ -542,7 +546,7 @@ function ExplorerPageInner() {
             );
           })}
 
-          <div className="flex items-center gap-1.5 ml-4 text-xs text-fg-muted">
+          <div className="flex items-center gap-1.5 ml-4 text-xs text-slate-500">
             Depth:
             <input
               type="range"
@@ -552,20 +556,20 @@ function ExplorerPageInner() {
               onChange={(e) => setDepth(Number(e.target.value))}
               className="w-24"
             />
-            <span className="font-mono text-fg-primary">{depth}</span>
+            <span className="font-mono text-slate-100">{depth}</span>
           </div>
 
           <div className="ml-auto relative">
-            <Search className="h-3.5 w-3.5 text-fg-muted absolute left-2 top-1/2 -translate-y-1/2" />
+            <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
             <input
-              className="input text-sm pl-7 w-56"
+              className="input-cyber text-sm pl-7 w-56"
               placeholder="Filter nodes…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             {search && (
               <button
-                className="absolute right-1 top-1/2 -translate-y-1/2 p-1 text-fg-muted"
+                className="absolute right-1 top-1/2 -translate-y-1/2 p-1 text-slate-500"
                 onClick={() => setSearch("")}
               >
                 <X className="h-3 w-3" />
@@ -574,7 +578,7 @@ function ExplorerPageInner() {
           </div>
 
           <button
-            className="btn-primary"
+            className="btn-cyber"
             onClick={() => { setNewName(""); setShowAddNode(true); }}
             disabled={!universeId}
             title="Add a node to this universe"
@@ -601,7 +605,7 @@ function ExplorerPageInner() {
             message="Select a universe to explore its entity graph."
           />
         ) : graphQ.isLoading ? (
-          <div className="absolute inset-0 flex items-center justify-center text-fg-muted">
+          <div className="absolute inset-0 flex items-center justify-center text-slate-500">
             <Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading graph…
           </div>
         ) : graphQ.isError ? (
@@ -629,6 +633,7 @@ function ExplorerPageInner() {
             selectionOnDrag
             multiSelectionKeyCode="Shift"
             fitView
+            fitViewOptions={{ padding: 0.25 }}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
@@ -637,6 +642,7 @@ function ExplorerPageInner() {
               nodeColor={(n) => nodeFillForKind((n.data as { kind?: GraphNodeKind })?.kind)}
               pannable
               zoomable
+              style={{ width: 120, height: 80, opacity: 0.85 }}
             />
           </ReactFlow>
         )}
@@ -655,10 +661,10 @@ function ExplorerPageInner() {
       {/* Multi-select batch action bar (T-063) */}
       {batchSelection.length > 1 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-2xl border border-border bg-bg-card/95 backdrop-blur px-4 py-2.5 shadow-2xl">
-          <span className="text-xs font-bold text-accent-primary">
+          <span className="text-xs font-bold text-cyan-400">
             {batchSelection.length} entities selected
           </span>
-          <span className="text-[11px] text-fg-muted max-w-xs truncate">
+          <span className="text-[11px] text-slate-500 max-w-xs truncate">
             {batchSelection.map((s) => s.label).join(", ")}
           </span>
           <div className="w-px h-5 bg-border" />
@@ -684,7 +690,7 @@ function ExplorerPageInner() {
           </button>
           <button
             onClick={() => setBatchSelection([])}
-            className="text-xs text-fg-muted hover:text-fg"
+            className="text-xs text-slate-500 hover:text-fg"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -701,8 +707,8 @@ function ExplorerPageInner() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
           <div className="w-80 rounded-2xl border border-border bg-bg-card p-4 shadow-2xl">
             <div className="flex items-center gap-2 mb-3">
-              <Link2 className="h-4 w-4 text-accent-primary" />
-              <h3 className="text-sm font-semibold text-fg-primary">New relationship</h3>
+              <Link2 className="h-4 w-4 text-cyan-400" />
+              <h3 className="text-sm font-semibold text-slate-100">New relationship</h3>
               <button
                 className="ml-auto btn-ghost p-1"
                 onClick={() => setPendingEdge(null)}
@@ -710,13 +716,13 @@ function ExplorerPageInner() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="text-xs text-fg-muted mb-2">
+            <p className="text-xs text-slate-500 mb-2">
               {nodeLabel(nodes, pendingEdge.source)} →{" "}
               {nodeLabel(nodes, pendingEdge.target)}
             </p>
-            <label className="block text-[10px] text-fg-muted mb-0.5">Type</label>
+            <label className="block text-[10px] text-slate-500 mb-0.5">Type</label>
             <select
-              className="select text-sm w-full mb-3"
+              className="input-cyber text-sm w-full mb-3"
               value={relType}
               onChange={(e) => setRelType(e.target.value)}
             >
@@ -733,7 +739,7 @@ function ExplorerPageInner() {
             )}
             <div className="flex gap-2">
               <button
-                className="btn-primary flex-1 justify-center text-sm"
+                className="btn-cyber flex-1 justify-center text-sm"
                 disabled={createEdge.isPending}
                 onClick={() =>
                   createEdge.mutate({
@@ -765,8 +771,8 @@ function ExplorerPageInner() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
           <div className="w-80 rounded-2xl border border-border bg-bg-card p-4 shadow-2xl">
             <div className="flex items-center gap-2 mb-3">
-              <Plus className="h-4 w-4 text-accent-primary" />
-              <h3 className="text-sm font-semibold text-fg-primary">Add node</h3>
+              <Plus className="h-4 w-4 text-cyan-400" />
+              <h3 className="text-sm font-semibold text-slate-100">Add node</h3>
               <button
                 className="ml-auto btn-ghost p-1"
                 onClick={() => setShowAddNode(false)}
@@ -774,10 +780,11 @@ function ExplorerPageInner() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <label className="block text-[10px] text-fg-muted mb-0.5">Name</label>
+            <label htmlFor="add-node-name" className="block text-[10px] text-slate-500 mb-0.5">Name</label>
             <input
+              id="add-node-name"
               autoFocus
-              className="input text-sm w-full mb-3"
+              className="input-cyber text-sm w-full mb-3"
               placeholder="e.g. The Iron Brotherhood"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
@@ -785,9 +792,9 @@ function ExplorerPageInner() {
                 if (e.key === "Enter" && newName.trim()) createNode.mutate();
               }}
             />
-            <label className="block text-[10px] text-fg-muted mb-0.5">Type</label>
+            <label className="block text-[10px] text-slate-500 mb-0.5">Type</label>
             <select
-              className="select text-sm w-full mb-3"
+              className="input-cyber text-sm w-full mb-3"
               value={newType}
               onChange={(e) => setNewType(e.target.value)}
             >
@@ -797,14 +804,23 @@ function ExplorerPageInner() {
                 </option>
               ))}
             </select>
+            <label htmlFor="add-node-description" className="block text-[10px] text-slate-500 mb-0.5">Description (optional)</label>
+            <textarea
+              id="add-node-description"
+              className="input-cyber text-sm w-full mb-3 resize-none"
+              rows={3}
+              placeholder="A line or two others can read in the graph"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+            />
             {createNode.isError && (
-              <p className="text-[11px] text-red-300 mb-2">
-                Could not create: {(createNode.error as Error)?.message}
+              <p role="alert" className="text-[11px] text-red-300 mb-2">
+                Could not create: {errorMessage(createNode.error)}
               </p>
             )}
             <div className="flex gap-2">
               <button
-                className="btn-primary flex-1 justify-center text-sm"
+                className="btn-cyber flex-1 justify-center text-sm"
                 disabled={createNode.isPending || !newName.trim()}
                 onClick={() => createNode.mutate()}
               >
@@ -844,7 +860,7 @@ function ExplorerPageInner() {
             className="fixed z-50 w-52 rounded-xl border border-border bg-bg-card shadow-2xl py-1"
             style={{ left: edgeMenu.x, top: edgeMenu.y }}
           >
-            <p className="px-3 py-1.5 text-[10px] text-fg-muted truncate">
+            <p className="px-3 py-1.5 text-[10px] text-slate-500 truncate">
               {String(
                 (edgeMenu.edge.data as { label?: string } | undefined)?.label ??
                   edgeMenu.edge.label ??
@@ -853,7 +869,7 @@ function ExplorerPageInner() {
             </p>
             <button
               role="menuitem"
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-primary hover:bg-white/5"
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-100 hover:bg-white/5"
               onClick={() => openEdgeEditor(edgeMenu.edge)}
             >
               <Pencil className="w-3.5 h-3.5" /> Edit relationship
@@ -871,7 +887,7 @@ function ExplorerPageInner() {
       )}
 
       {resolvingEdge && (
-        <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-lg border border-border bg-bg-card/95 px-3 py-2 text-xs text-fg-muted shadow-xl">
+        <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-lg border border-border bg-bg-card/95 px-3 py-2 text-xs text-slate-500 shadow-xl">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Resolving edge…
         </div>
       )}
@@ -974,7 +990,7 @@ function EdgeEditModal({
             Cancel
           </button>
           <button
-            className="btn-primary text-xs py-1.5 disabled:opacity-40"
+            className="btn-cyber text-xs py-1.5 disabled:opacity-40"
             disabled={isPending}
             onClick={submit}
           >
@@ -985,15 +1001,15 @@ function EdgeEditModal({
       }
     >
       <div className="p-4 space-y-3">
-        <p className="text-xs text-fg-muted">
+        <p className="text-xs text-slate-500">
           {nodeLabel(nodes, rel.from_entity_id)} → {nodeLabel(nodes, rel.to_entity_id)}{" "}
-          <span className="font-mono text-fg-primary">({rel.rel_type})</span>
+          <span className="font-mono text-slate-100">({rel.rel_type})</span>
         </p>
         <div>
-          <label className="block text-[10px] text-fg-muted mb-0.5">Category</label>
+          <label className="block text-[10px] text-slate-500 mb-0.5">Category</label>
           <select
             aria-label="Relationship category"
-            className="select text-sm w-full"
+            className="input-cyber text-sm w-full"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
           >
@@ -1005,24 +1021,24 @@ function EdgeEditModal({
           </select>
         </div>
         <div>
-          <label className="block text-[10px] text-fg-muted mb-0.5">
+          <label className="block text-[10px] text-slate-500 mb-0.5">
             Tags (comma-separated)
           </label>
           <input
             aria-label="Relationship tags"
-            className="input text-sm w-full"
+            className="input-cyber text-sm w-full"
             value={tagsText}
             onChange={(e) => setTagsText(e.target.value)}
             placeholder="e.g. secret, political"
           />
         </div>
         <div>
-          <label className="block text-[10px] text-fg-muted mb-0.5">
+          <label className="block text-[10px] text-slate-500 mb-0.5">
             Properties (JSON object, optional)
           </label>
           <textarea
             aria-label="Relationship properties"
-            className="input text-xs font-mono w-full resize-none"
+            className="input-cyber text-xs font-mono w-full resize-none"
             rows={4}
             value={propsText}
             onChange={(e) => setPropsText(e.target.value)}
@@ -1080,8 +1096,8 @@ function EmptyState({
 }) {
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-8">
-      <Icon className="h-10 w-10 text-fg-dim mb-3" />
-      <p className="text-sm text-fg-muted max-w-md">{message}</p>
+      <Icon className="h-10 w-10 text-slate-600 mb-3" />
+      <p className="text-sm text-slate-500 max-w-md">{message}</p>
     </div>
   );
 }
@@ -1116,7 +1132,7 @@ function NodeDetailPanel({
   return (
     <aside className="absolute top-0 right-0 h-full w-80 bg-bg-card/95 backdrop-blur border-l border-border shadow-xl flex flex-col">
       <header className="flex items-center gap-2 p-3 border-b border-border">
-        <h3 className="text-sm font-semibold text-fg-primary flex-1 truncate">
+        <h3 className="text-sm font-semibold text-slate-100 flex-1 truncate">
           {data.label ?? node.id}
         </h3>
         <button className="btn-ghost p-1" onClick={onClose} aria-label="Close">
@@ -1125,23 +1141,23 @@ function NodeDetailPanel({
       </header>
       <div className="p-3 space-y-3 overflow-y-auto flex-1 text-xs">
         <div>
-          <div className="text-fg-muted">Kind</div>
-          <div className="text-fg-primary font-mono">{data.kind ?? "—"}</div>
+          <div className="text-slate-500">Kind</div>
+          <div className="text-slate-100 font-mono">{data.kind ?? "—"}</div>
         </div>
         {data.subtitle && (
           <div>
-            <div className="text-fg-muted">Subtitle</div>
-            <div className="text-fg-primary">{data.subtitle}</div>
+            <div className="text-slate-500">Subtitle</div>
+            <div className="text-slate-100">{data.subtitle}</div>
           </div>
         )}
         {data.tags && data.tags.length > 0 && (
           <div>
-            <div className="text-fg-muted">Tags</div>
+            <div className="text-slate-500">Tags</div>
             <div className="flex flex-wrap gap-1">
               {data.tags.map((t) => (
                 <span
                   key={t}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-fg-muted border border-white/8"
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-500 border border-white/8"
                 >
                   {t}
                 </span>
@@ -1150,13 +1166,13 @@ function NodeDetailPanel({
           </div>
         )}
         <div>
-          <div className="text-fg-muted mb-1">Ego graph (depth 2)</div>
+          <div className="text-slate-500 mb-1">Ego graph (depth 2)</div>
           {isLoading ? (
-            <div className="flex items-center text-fg-muted">
+            <div className="flex items-center text-slate-500">
               <Loader2 className="h-3 w-3 animate-spin mr-1" /> Loading…
             </div>
           ) : egoGraph ? (
-            <div className="text-fg-primary">
+            <div className="text-slate-100">
               {egoGraph.nodes?.length ?? 0} node{(egoGraph.nodes?.length ?? 0) === 1 ? "" : "s"},{" "}
               {egoGraph.edges?.length ?? 0} edge{(egoGraph.edges?.length ?? 0) === 1 ? "" : "s"}
               <ul className="mt-1 space-y-0.5">
@@ -1164,18 +1180,18 @@ function NodeDetailPanel({
                   .filter((n: { id: string }) => n.id !== node.id)
                   .slice(0, 8)
                   .map((n: { id: string; data?: { label?: string; kind?: string } }) => (
-                    <li key={n.id} className="text-fg-muted truncate">
+                    <li key={n.id} className="text-slate-500 truncate">
                       · {truncate(n.data?.label ?? n.id, 28)}{" "}
-                      <span className="text-fg-dim">({n.data?.kind ?? "?"})</span>
+                      <span className="text-slate-600">({n.data?.kind ?? "?"})</span>
                     </li>
                   ))}
                 {(egoGraph.nodes?.length ?? 0) > 9 && (
-                  <li className="text-fg-dim">… and more</li>
+                  <li className="text-slate-600">… and more</li>
                 )}
               </ul>
             </div>
           ) : (
-            <div className="text-fg-muted">—</div>
+            <div className="text-slate-500">—</div>
           )}
         </div>
       </div>

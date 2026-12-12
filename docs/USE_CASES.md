@@ -39,7 +39,7 @@ See the [documentation map](./_index.md) for core objectives (O1-O5) and epics (
 | **CO-PILOT**   | `CF-1` to `CF-15` | Human GM assistant features | [epic-7-copilot-CF/](use-cases/epic-7-copilot-CF/) |
 | **STORY**      | `ST-1` to `ST-7`  | Planning & meta-narrative tools | [epic-8-planning-ST/](use-cases/epic-8-planning-ST/) |
 | **RULES**      | `RS-1` to `RS-8`  | Game system definition — stats, skills, mechanics | [epic-5-rules-RS/](use-cases/epic-5-rules-RS/) |
-| **PACKS**      | `MP-1` to `MP-9`  | Multiverse Packs — compose, apply, share worlds | [epic-10-packs-MP/](use-cases/epic-10-packs-MP/) |
+| **PACKS**      | `MP-1` to `MP-11` | Multiverse Packs — compose, apply, share worlds; marketplace (MP-10, MP-11) | [epic-10-packs-MP/](use-cases/epic-10-packs-MP/) |
 | **DOCS**       | `DOC-1`           | Documentation publishing & governance | [epic-9-docs-DOC/](use-cases/epic-9-docs-DOC/) |
 
 > The catalog evolves over time.
@@ -69,7 +69,7 @@ See the [documentation map](./_index.md) for core objectives (O1-O5) and epics (
 | **Epic 7** — Co-Pilot | CF-1 to CF-15 (CF-9…CF-12, CF-14 done; CF-10, CF-13, CF-15 proposed) | [epic-7-copilot-CF/](use-cases/epic-7-copilot-CF/) |
 | **Epic 8** — Planning Story | ST-1 to ST-7 | [epic-8-planning-ST/](use-cases/epic-8-planning-ST/) |
 | **Epic 9** — Docs | DOC-1 | [epic-9-docs-DOC/](use-cases/epic-9-docs-DOC/) |
-| **Epic 10** — Packs | MP-1 to MP-9 | [epic-10-packs-MP/](use-cases/epic-10-packs-MP/) |
+| **Epic 10** — Packs | MP-1 to MP-11 | [epic-10-packs-MP/](use-cases/epic-10-packs-MP/) |
 | **Epic 11** — System | SYS-1 to SYS-12 | [epic-11-system-SYS/](use-cases/epic-11-system-SYS/) |
 
 ---

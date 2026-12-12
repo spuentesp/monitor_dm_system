@@ -416,7 +416,12 @@ if _DSPY_AVAILABLE:
         Match the setting's tone. One question, no list formatting, no stats.
         """
 
-        system_name: str = dspy.InputField(desc="Setting / system name. May be empty.")
+        world_name: str = dspy.InputField(
+            desc="The world's name. Call the world by this name. May be empty: then do not name the world."
+        )
+        system_name: str = dspy.InputField(
+            desc="The game rules system (for example 'Narrative Weighted'). Never call the world by this name."
+        )
         tone: str = dspy.InputField(desc="Narrative tone. May be empty.")
         option_titles: str = dspy.InputField(desc="Comma-separated start option titles to present by name.")
         world_material: str = dspy.InputField(desc="Short grounding digest of the setting (may be empty).")
@@ -424,6 +429,24 @@ if _DSPY_AVAILABLE:
         question_text: str = dspy.OutputField(
             desc="The single question presenting the options by name, inviting a free answer or 'surprise me'."
         )
+
+    class AgreementReplySignature(dspy.Signature):  # type: ignore[misc]
+        """
+        The GM has shown the player a summary of the Session Zero agreements
+        and asked them to confirm it or say what should change.
+
+        Decide whether the player's reply ACCEPTS the agreements as they
+        stand (any wording: "yes, that's all fine, let's begin", "sounds
+        good", "perfect, go") or asks for a CHANGE (names something to add,
+        remove or alter). A reply that accepts but also asks for a change is
+        a change. An in-character action is neither acceptance nor a change
+        request: treat it as not accepting.
+        """
+
+        agreements_summary: str = dspy.InputField(desc="The summary the player was asked to confirm.")
+        player_reply: str = dspy.InputField(desc="The player's reply.")
+
+        accepts: bool = dspy.OutputField(desc="True only when the reply accepts the agreements without changes.")
 
     class StartChoiceSignature(dspy.Signature):  # type: ignore[misc]
         """
@@ -1002,6 +1025,7 @@ async def ask_start_options_question(
     tone: str,
     start_options: list[dict[str, Any]],
     world_material: str = "",
+    world_name: str = "",
 ) -> SessionZeroQuestion:
     """Model-written question presenting the seed's start options by name.
 
@@ -1031,7 +1055,8 @@ async def ask_start_options_question(
         def _predict() -> Any:
             with dspy_context_for("start_question", ModelRole.LIGHT):
                 return dspy.Predict(StartQuestionSignature)(
-                    system_name=system_name or "this world",
+                    world_name=world_name or "",
+                    system_name=system_name or "",
                     tone=tone or "dramatic",
                     option_titles=", ".join(titles),
                     world_material=world_material[:1500] or "(none)",
@@ -1119,6 +1144,37 @@ async def resolve_start_choice(
         logger.warning("Start choice resolution failed (%s); keeping free answer", exc)
         await _record_interview_llm_error(exc)
         return StartChoice(free_answer=cleaned)
+
+
+async def judge_agreement_reply(*, agreements_summary: str, reply: str) -> bool | None:
+    """Model judgment of a reply to the Session Zero summary.
+
+    True when the player accepts the agreements, False when they ask for a
+    change, None when no judgment could be made (no model, or it failed):
+    the caller then keeps its conservative behavior.
+    """
+    cleaned = (reply or "").strip()
+    if not cleaned or not _DSPY_AVAILABLE:
+        return None
+
+    from monitor_agents.dspy_runtime import dspy_context_for
+    from monitor_data.schemas.llm_config import ModelRole
+
+    try:
+
+        def _predict() -> Any:
+            with dspy_context_for("agreement_reply", ModelRole.LIGHT):
+                return dspy.Predict(AgreementReplySignature)(
+                    agreements_summary=(agreements_summary or "")[:3000],
+                    player_reply=cleaned[:1000],
+                )
+
+        prediction = await asyncio.to_thread(_predict)
+        return _parse_bool(getattr(prediction, "accepts", False))
+    except Exception as exc:  # noqa: BLE001  # reason: a failed judgment keeps the reply as a revision, never a failed session (in judge_agreement_reply)
+        logger.warning("Agreement reply judgment failed (%s); treating it as a revision", exc)
+        await _record_interview_llm_error(exc)
+        return None
 
 
 async def _record_interview_llm_error(exc: Exception) -> None:

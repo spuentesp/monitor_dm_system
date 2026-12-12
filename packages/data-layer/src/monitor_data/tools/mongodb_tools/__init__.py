@@ -323,6 +323,18 @@ from monitor_data.tools.mongodb_tools.character_templates import (
     mongodb_update_character_template,
 )
 
+# Marketplace listings (MP-10, MP-11)
+from monitor_data.tools.mongodb_tools.marketplace import (
+    mongodb_create_marketplace_listing,
+    mongodb_get_marketplace_listing,
+    mongodb_increment_marketplace_import_count,
+    mongodb_list_marketplace_listings,
+    mongodb_republish_marketplace_listing,
+    mongodb_set_marketplace_listing_status,
+    mongodb_universe_has_ingested_content,
+    mongodb_update_marketplace_listing,
+)
+
 # Proposed Change operations
 from monitor_data.tools.mongodb_tools.proposals import (
     _convert_proposed_change_doc_to_response,
@@ -511,6 +523,15 @@ __all__ = [
     "mongodb_increment_character_template_usage",
     "mongodb_list_character_templates",
     "mongodb_update_character_template",
+    # Marketplace listings (MP-10, MP-11)
+    "mongodb_create_marketplace_listing",
+    "mongodb_get_marketplace_listing",
+    "mongodb_increment_marketplace_import_count",
+    "mongodb_list_marketplace_listings",
+    "mongodb_republish_marketplace_listing",
+    "mongodb_set_marketplace_listing_status",
+    "mongodb_update_marketplace_listing",
+    "mongodb_universe_has_ingested_content",
     # Proposals
     "_convert_proposed_change_doc_to_response",
     "mongodb_create_proposed_change",

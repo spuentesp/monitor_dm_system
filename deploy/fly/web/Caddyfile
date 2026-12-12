@@ -1,0 +1,28 @@
+# MONITOR web edge (SYS-5). Fly terminates TLS; Caddy only routes.
+# BACKEND_UPSTREAM is set in deploy/fly/web/fly.toml, e.g.
+#   monitor-dm-backend.internal:8001
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	# Backend API, including the chat WebSocket (/api/chat/ws/*). Caddy keeps
+	# the browser's Host and Origin headers, which the backend's CSRF/origin
+	# check compares with UI_CORS_ORIGINS.
+	handle /api/* {
+		reverse_proxy {$BACKEND_UPSTREAM} {
+			# Fly's edge sets Fly-Client-IP and strips any client-sent copy.
+			# Hand it to the backend as the first X-Forwarded-For entry; the
+			# backend trusts XFF only from AUTH_TRUSTED_PROXIES (fdaa::/16).
+			header_up X-Forwarded-For {http.request.header.Fly-Client-IP}
+			# Stream SSE (light-RP / OpenAI-compatible) responses immediately.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

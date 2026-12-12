@@ -127,6 +127,32 @@ def is_begin_story_command(text: str) -> bool:
     return normalized in _BEGIN_STORY_PHRASES
 
 
+async def confirms_agreements(text: str, agreements: dict[str, Any] | None) -> bool:
+    """True when the player's reply accepts the Session Zero agreements.
+
+    The exact command phrases ("begin story", "confirm", "looks good") still
+    confirm without a model call. Any other wording is judged by a typed
+    model call, because the phrase list alone turned "Yes, that's all fine.
+    Let's begin." into an endless revision loop (live play 2026-12-01). When
+    no judgment can be made the reply stays a revision, as before.
+    """
+    if is_begin_story_command(text):
+        return True
+    raw = (text or "").strip()
+    if not raw or _OOC_BLOCK_RE.match(raw):
+        return False
+    from monitor_agents.session_zero import judge_agreement_reply
+
+    summary = ""
+    if isinstance(agreements, dict):
+        summary = "; ".join(
+            f"{key}: {value}"
+            for key in ("story_premise", "pc_role", "themes", "tone", "pacing", "lines", "veils")
+            if (value := agreements.get(key))
+        )
+    return bool(await judge_agreement_reply(agreements_summary=summary, reply=raw))
+
+
 def session_facts_block(session: dict[str, Any]) -> str:
     """Compact facts the pre-play stages stored on the session.
 

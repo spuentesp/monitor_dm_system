@@ -89,7 +89,8 @@ the classification-brittleness concern rather than requiring a smarter matcher.
 >   "roll model is a per-session setting."
 > - The playtest logs' stuck-`pending` symptom that motivated this section
 >   was re-examined directly: a fresh VtM live-test transcript
->   (`docs/testing/live_gm_vs_player/vampire_the_masquerade_v20_20260723_011344.md`,
+>   (`docs/testing/live_gm_vs_player/vampire_the_masquerade_v20_20260723_011344.md` —
+>   gitignored, local only, not in the repo,
 >   run well after this section's "decisions locked 2026-07-13" date) ends
 >   its fixed 9-turn budget exactly on a `propose_roll` — the automated
 >   player script simply ran out of turns before tapping the die, not a

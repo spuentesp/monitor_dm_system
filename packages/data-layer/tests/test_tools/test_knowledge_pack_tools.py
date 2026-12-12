@@ -375,6 +375,44 @@ def test_update_knowledge_pack_status(monkeypatch):
     assert updated_pack.updated_at is not None
 
 
+def test_update_knowledge_pack_relationships_are_persisted(monkeypatch):
+    """Editing a pack's relationships used to return 200 and change nothing:
+    KnowledgePackUpdate had no entity_relationships field, so the model dropped
+    the list before the tool saw it. Tags authored on a relationship were
+    dropped the same way."""
+    from monitor_data.schemas.knowledge_packs import (
+        ExtractedRelationship,
+        KnowledgePackType,
+        KnowledgePackUpdate,
+    )
+    from monitor_data.tools.mongodb_tools.knowledge_packs import (
+        mongodb_create_knowledge_pack,
+        mongodb_update_knowledge_pack,
+    )
+
+    fake_mongo = _FakeMongo()
+    monkeypatch.setattr(
+        "monitor_data.tools.mongodb_tools.knowledge_packs.get_mongodb_client",
+        lambda: fake_mongo,
+    )
+    created = mongodb_create_knowledge_pack(
+        KnowledgePackCreate(
+            name="Test Pack",
+            description="d",
+            pack_type=KnowledgePackType.RULEBOOK,
+            source_document_ids=[uuid4()],
+        )
+    )
+
+    rel = ExtractedRelationship(from_entity="Mira", to_entity="The Order", rel_type="MEMBER_OF", tags=["sworn"])
+    updated = mongodb_update_knowledge_pack(created.id, KnowledgePackUpdate(entity_relationships=[rel]))
+
+    # rel_type is normalised by the schema on the way in; compare against that.
+    assert [(r.from_entity, r.to_entity, r.rel_type, r.tags) for r in updated.entity_relationships] == [
+        ("Mira", "The Order", rel.rel_type, ["sworn"])
+    ]
+
+
 def test_update_knowledge_pack_tags(monkeypatch):
     """Test updating pack tags."""
     from monitor_data.schemas.knowledge_packs import (

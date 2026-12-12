@@ -145,6 +145,33 @@ def test_quick_world_build_failure_is_502():
     assert "LLM exploded" in response.json()["detail"]
 
 
+def test_quick_world_error_is_not_double_prefixed():
+    with patch("monitor_agents.quick_world.agent.QuickWorldBuilder") as mock_builder_cls:
+        mock_builder_cls.return_value.build = AsyncMock(
+            side_effect=RuntimeError("World generation failed: model timed out")
+        )
+        response = client.post("/api/forge/quick-world", json={"seed": "A rain-soaked harbor city"})
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "World generation failed: model timed out"
+
+
+def test_quick_world_without_a_provider_says_what_to_do():
+    """Usability test 2026-12-01: users saw the raw registry error, prefixed twice."""
+    with patch("monitor_agents.quick_world.agent.QuickWorldBuilder") as mock_builder_cls:
+        mock_builder_cls.return_value.build = AsyncMock(
+            side_effect=RuntimeError(
+                "World generation failed: No usable LLM provider configured for role 'standard'"
+            )
+        )
+        response = client.post("/api/forge/quick-world", json={"seed": "A rain-soaked harbor city"})
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert "No AI provider is set up" in detail and "Configuration" in detail
+    assert "role 'standard'" not in detail
+
+
 def test_quick_world_seed_too_short_is_422():
     response = client.post("/api/forge/quick-world", json={"seed": "ab"})
     assert response.status_code == 422

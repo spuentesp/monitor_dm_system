@@ -4,7 +4,7 @@
 // The upload is a multipart form, so it cannot use the shared `req` helper
 // (that one sets a JSON content type).
 
-import { ApiError, apiUrl, req } from "@/lib/api";
+import { ApiError, apiUrl, csrfHeaderFor, req } from "@/lib/api";
 
 export interface TranscriptSegment {
   id: string;
@@ -29,7 +29,7 @@ export interface AudioTranscript {
 }
 
 async function post<T>(path: string, body: FormData): Promise<T> {
-  const res = await fetch(apiUrl(path), { method: "POST", body });
+  const res = await fetch(apiUrl(path), { method: "POST", headers: csrfHeaderFor("POST"), body });
   if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }

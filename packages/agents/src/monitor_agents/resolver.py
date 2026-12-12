@@ -288,27 +288,56 @@ def _pool_proposal_fields(
     }
 
 
-def _resolve_base_dc(gsr: GameSystemRuntime | None, fallback_dc: int) -> int:
-    """Prefer the system's declared base target when one is embedded in the mechanic text."""
+def _declared_base_target(gsr: GameSystemRuntime | None) -> int | None:
+    """The base target the system's mechanic text declares, if any."""
     if gsr is None:
-        return fallback_dc
+        return None
     core = gsr._sd.core
     text = " ".join(str(core.get(key, "")) for key in ("formula", "success_threshold")).lower()
     if not text:
-        return fallback_dc
+        return None
 
     # Ignore dice notation like 1d20 so we can pick out the real target number.
     text = re.sub(r"\b\d*d\d+\b", " ", text)
     match = re.search(r"\b(\d{1,2})\b", text)
     if not match:
-        return fallback_dc
+        return None
 
-    try:
-        target = int(match.group(1))
-    except ValueError:
-        return fallback_dc
+    target = int(match.group(1))
+    return target if 2 <= target <= 20 else None
 
-    return target if 2 <= target <= 20 else fallback_dc
+
+def _resolve_base_dc(gsr: GameSystemRuntime | None, fallback_dc: int) -> int:
+    """Prefer the system's declared base target when one is embedded in the mechanic text."""
+    declared = _declared_base_target(gsr)
+    return fallback_dc if declared is None else declared
+
+
+# The GM rates difficulty on one meet-or-beat scale for every system
+# (10 easy, 12 standard, 15 hard, 18 very hard: see GMAwareness.suggested_dc).
+_GM_STANDARD_DC = 12
+# Narrative-weighted systems move the base target by at most this much
+# (their modifier ladder runs from overwhelming setback to overwhelming edge).
+_MAX_SITUATIONAL_SHIFT = 3
+
+
+def _gm_dc_for_system(gsr: GameSystemRuntime | None, gm_dc: int) -> int:
+    """Translate the GM's meet-or-beat difficulty into this system's target.
+
+    In a roll-under system a *higher* target is *easier*, so the GM's DC 12
+    ("standard") must not be used as a target of 12. When the system declares
+    a base target (Narrative Weighted: "base target 10"), a standard task sits
+    on that base and each point of GM difficulty moves it one point the other
+    way, within the system's modifier ladder. Without a declared base the
+    roll-under target keeps the same odds as the GM's DC on a d20.
+    """
+    if not _uses_roll_under(gsr):
+        return gm_dc
+    base = _declared_base_target(gsr)
+    if base is None:
+        return max(1, min(20, 21 - gm_dc))
+    shift = max(-_MAX_SITUATIONAL_SHIFT, min(_MAX_SITUATIONAL_SHIFT, _GM_STANDARD_DC - gm_dc))
+    return base + shift
 
 
 def _strip_ooc_wrappers(text: str) -> str:
@@ -1013,7 +1042,7 @@ class Resolver(BaseAgent):
                 or gm_verdict.suggested_stat
                 or "Strength"
             )
-            suggested_dc = gm_verdict.suggested_dc or 12
+            suggested_dc = _gm_dc_for_system(gsr, gm_verdict.suggested_dc or _GM_STANDARD_DC)
             pushback_value, pushback_base_mod = self._actor_stat(context, gsr, suggested_stat)
             pushback_sc = await self._evaluate_scenery_and_conditions(context, user_input or "", roll_mode, gsr)
             pushback_modifier = pushback_base_mod + pushback_sc["total_modifier"]
@@ -1043,7 +1072,11 @@ class Resolver(BaseAgent):
                     "success": None,
                     "success_level": "pending",
                     "pushback_prompt": gm_verdict.pushback_prompt
-                    or (f"That's a bold claim — roll {suggested_stat} (DC {suggested_dc}) to see if it lands."),
+                    or (
+                        f"That's a bold claim — roll {suggested_stat} "
+                        + (f"(roll {suggested_dc} or under)" if _uses_roll_under(gsr) else f"(DC {suggested_dc})")
+                        + " to see if it lands."
+                    ),
                     "causality_reasons": list(gm_verdict.reasons or []),
                     "causality_severity": gm_verdict.severity,
                     "requires_player_choice": True,
@@ -1162,7 +1195,7 @@ class Resolver(BaseAgent):
 
         # The GM is the authority on the roll when it gave a usable answer.
         if gm_dc and 0 < gm_dc <= _MAX_GM_DC:
-            dc = gm_dc
+            dc = _gm_dc_for_system(gsr, gm_dc)
         if gm_action in _GM_ACTION_TYPES:
             action_type = gm_action.value
             if gsr is None and gm_action == ActionType.DIALOGUE:

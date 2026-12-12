@@ -72,7 +72,7 @@ class MultiverseCreate(BaseModel):
         max_length=200,
         description="e.g., 'D&D 5e', 'Warhammer 40k', 'Pathfinder 2e'",
     )
-    description: str = Field(min_length=1, max_length=2000)
+    description: str = Field(default="", max_length=2000)
     is_template: bool = Field(
         default=False,
         description="Reusable world blueprint created from an ingested manual; not a live playable instance",
@@ -138,7 +138,7 @@ class UniverseCreate(BaseModel):
     multiverse_id: UUID
     id: UUID | None = Field(None, description="Optional explicit Universe ID")
     name: str = Field(min_length=1, max_length=200)
-    description: str = Field(min_length=1, max_length=2000)
+    description: str = Field(default="", max_length=2000)
     genre: str | None = Field(None, max_length=100, description="e.g., 'fantasy', 'sci-fi', 'horror'")
     tone: str | None = Field(None, max_length=100, description="e.g., 'dark', 'heroic', 'comedic'")
     tech_level: str | None = Field(None, max_length=100, description="e.g., 'medieval', 'modern', 'futuristic'")

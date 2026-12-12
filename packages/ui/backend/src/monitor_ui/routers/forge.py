@@ -439,6 +439,28 @@ async def demo_world(
     return DemoWorldResponse(session_id=session_id, reused=reused, **payload)
 
 
+_NO_PROVIDER = "No usable LLM provider configured"
+
+
+def _generation_error(exc: Exception) -> HTTPException:
+    """A user-readable error for a failed world generation.
+
+    The builder already prefixes "World generation failed"; don't repeat it.
+    A missing AI provider is a setup state, not a crash: say what to do.
+    """
+    msg = str(exc)
+    if _NO_PROVIDER in msg:
+        return HTTPException(
+            503,
+            "No AI provider is set up yet, so worlds can't be generated. "
+            "An admin can add one under Configuration → LLMs. "
+            "You can still create a blank world by hand.",
+        )
+    if not msg.startswith("World generation failed"):
+        msg = f"World generation failed: {msg}"
+    return HTTPException(502, msg)
+
+
 @router.post("/quick-world", response_model=QuickWorldResponse)
 async def quick_world(
     body: QuickWorldRequest,
@@ -461,7 +483,7 @@ async def quick_world(
         )
     except Exception as exc:
         logger.warning("quick-world build failed: %s", exc)
-        raise HTTPException(502, f"World generation failed: {exc}") from exc
+        raise _generation_error(exc) from exc
 
     # Register the new world to the caller (authoritative registry, D3).
     try:

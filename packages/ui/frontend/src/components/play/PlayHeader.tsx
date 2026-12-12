@@ -127,7 +127,7 @@ export function PlayHeader({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 px-3 py-3.5 glass sm:px-6">
       <div className="min-w-0">
-        <p className="section-label">P-18 Play Console</p>
+        <p className="section-label">Play Console</p>
         <h1 className="mt-1 truncate text-sm font-semibold text-slate-200">
           {activeSession?.title ?? "Select or create a session"}
         </h1>

@@ -1,6 +1,9 @@
 # Gap Remediation Plan
 
-> **Status:** proposed (2026-07-23, rev. 2 — detailed designs grounded in direct code
+> **Status:** largely implemented (2026-11-30) — G-1, G-2, G-3, G-4, G-6 and G-8 shipped;
+> G-5 superseded by `GM_ASSISTANT_MODE_PLAN.md`; G-9 phases 1–3 shipped with hard
+> rejection opt-in/off; G-7 (autonomous PC) formally deferred. See `docs/STATUS.md`.
+> Originally proposed 2026-07-23 (rev. 2 — detailed designs grounded in direct code
 > inspection). Every gap verified against code on 2026-07-23; evidence in
 > `docs/STATUS.md`. Ordered by impact/effort, not by gap number.
 >

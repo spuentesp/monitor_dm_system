@@ -2155,3 +2155,53 @@ export interface VisualIdentityUpdate {
   approved_reference_asset_ids?: string[] | null;
   status?: VisualIdentityStatus | null;
 }
+
+// ─── Marketplace (MP-10 / MP-11) ─────────────────────────────
+
+export type ListingKind = "world" | "character" | "character_template";
+export type ListingStatus = "published" | "unlisted" | "removed";
+
+export interface MarketplaceListing {
+  listing_id: string;
+  kind: ListingKind;
+  title: string;
+  summary: string;
+  tags: string[];
+  status: ListingStatus;
+  publisher_name: string;
+  contains_ingested: boolean;
+  import_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+  is_mine: boolean;
+  /** World listings only: entities, facts, axioms, relationships. */
+  counts: Record<string, number> | null;
+}
+
+export interface MarketplaceListingDetail extends MarketplaceListing {
+  payload: Record<string, unknown>;
+}
+
+export interface MarketplaceListingPage {
+  listings: MarketplaceListing[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface MarketplacePublishRequest {
+  kind: ListingKind;
+  source: string;
+  title?: string;
+  summary?: string;
+  tags?: string[];
+  attest?: boolean;
+}
+
+export interface MarketplaceImportResult {
+  kind: ListingKind;
+  created_id: string;
+  name: string;
+  counts: Record<string, number> | null;
+  error_count: number;
+}

@@ -55,7 +55,7 @@ function HierarchyTab() {
   return (
     <div className="flex flex-col h-full">
       {/* Toolbar */}
-      <div className="flex items-center gap-3 px-4 h-11 border-b border-white/5 glass-dark flex-shrink-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 min-h-11 border-b border-white/5 glass-dark flex-shrink-0">
         {mvLoading ? (
           <span className="flex items-center gap-1.5 text-xs text-slate-600">
             <Loader2 className="w-3 h-3 animate-spin" /> loading…
@@ -87,7 +87,7 @@ function HierarchyTab() {
             ))}
           </select>
           <button onClick={() => setShowMvForm((v) => !v)} className="btn-cyber text-xs py-1.5 whitespace-nowrap">
-            <Plus className="w-3.5 h-3.5" /> New Multiverse
+            <Plus className="w-3.5 h-3.5" /> New setting
           </button>
         </div>
       </div>

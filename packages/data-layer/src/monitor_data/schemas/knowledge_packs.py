@@ -337,6 +337,7 @@ class ExtractedRelationship(BaseModel):
             "(e.g., {'since': 'campaign_start', 'notes': 'Sworn fealty'})"
         ),
     )
+    tags: list[str] = Field(default_factory=list, description="Free-form labels set when authoring a pack")
     source_ref: Trimmed200 | None = Field(None, max_length=200)
     evidence_refs: list[ProfileEvidenceRef] = Field(
         default_factory=list,
@@ -824,6 +825,10 @@ class KnowledgePackUpdate(BaseModel):
     axioms: list[ExtractedAxiom] | None = None
     entity_archetypes: list[ExtractedEntityArchetype] | None = None
     lore_facts: list[ExtractedLoreFact] | None = None
+    # The update tool has always persisted this (mongodb_update_knowledge_pack),
+    # but without the field here the model dropped it, so editing, adding or
+    # deleting a pack relationship returned 200 and changed nothing.
+    entity_relationships: list[ExtractedRelationship] | None = None
     random_tables: list[ExtractedRandomTable] | None = None
     agendas: list[ExtractedAgenda] | None = None
     topologies: list[ExtractedTopology] | None = None

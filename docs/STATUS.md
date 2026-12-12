@@ -6,7 +6,8 @@ layer: 0
 
 # MONITOR — Project Status
 
-> **Verified 2026-11-09** against code at `216101c` (PR #138 merged); older entries keep
+> **Quality gates re-run 2026-11-30** at `72438e1` (after PR #160). Feature sections were
+> **verified 2026-11-09** against code at `216101c` (PR #138 merged); older entries keep
 > their inline verification dates (e.g. 2026-07-23). Verified by direct code inspection
 > (not inferred from docs or diffs).
 > This is the canonical status doc referenced by `CHANGELOG.md` and `conductor/plan.md`.
@@ -16,22 +17,27 @@ layer: 0
 
 | Gate | State |
 |------|-------|
-| Unit/integration suite | 8,363 passed, 226 skipped (2026-11-03), hermetic (no keys/network), ~5.5 min with `-n auto` — `uv run pytest packages tests -q -n auto` |
+| Unit/integration suite | 10,859 passed, 236 skipped (2026-11-30), hermetic (no keys/network, never reads a local `.env`), ~5 min with `-n auto` — `uv run pytest packages tests -q -n auto` |
 | E2E (full stack) | 147 tests incl. three mode walkthroughs — `RUN_E2E=1 RUN_INTEGRATION=1 uv run pytest tests/e2e -q --timeout=300` |
 | Lint / format | `uv run ruff check packages scripts` (incl. BLE001/S110/S112/E722) / `uv run ruff format packages` |
 | Types | `uv run mypy packages/data-layer/src packages/agents/src packages/cli/src packages/ui/backend/src --cache-dir /tmp/mypy-cache` (strict) |
 | Layer boundaries | `python scripts/check_layer_dependencies.py` |
 | Mutation testing | **Local only, not in CI** (workflows removed 2026-11-03 as too costly) — `make test-mutation` / `scripts/mutation_diff.py --base <ref>`; allowlist in `scripts/mutation_allowlist.toml`. No mutation score is claimed (T-017 stands). |
 | Sealed suites | `tests/verification/**` and `tests/property/**` guarded by `scripts/sealed_suite_guard.py` + CODEOWNERS; changes need the maintainer `sealed-override` label |
-| Live LLM-vs-LLM playtests | `scripts/live_llm_gm_vs_player_test.py`; transcripts in `docs/testing/live_gm_vs_player/` |
+| Live LLM-vs-LLM playtests | `scripts/live_llm_gm_vs_player_test.py`; transcripts are written to `docs/testing/live_gm_vs_player/`, which is **gitignored** (local only, not in the repo) |
+| Live tenancy smoke | `scripts/live_tenancy_smoke.py` — two-user adversarial pass in the weekly integration workflow (42/42 on first green run) |
 
 ## Live smoke
 
-Last verified play pass: T-055 (2026-06-13, dockerized stack, full core loop via UI).
+Last verified play pass through the UI: T-055 (2026-06-13, dockerized stack, full core
+loop via UI). **This predates auth/tenancy (PR #138), the UX release (PR #157/#158:
+PlayConsole split, rewind, quick start) and the latency work (PR #160) — the Auto-GM loop
+has not had a live UI pass on current code.**
 Live multi-world verification 2026-07-23: three 9-turn LLM-GM-vs-LLM-player sessions
 (Fallout 2d20, VtM V20, Death in Space) against the real chat API — 0 errors; transcripts
-in `docs/testing/live_gm_vs_player/`. Server-authoritative tap-to-roll and
-auto-roll-and-weave live-verified the same day.
+were written locally to the gitignored `docs/testing/live_gm_vs_player/` and are not in
+the repo. Server-authoritative tap-to-roll and auto-roll-and-weave live-verified the same
+day.
 
 **GM Assistant (Co-Pilot) verified 2026-11-06** — API-level pass against the
 live stack (backend + Mongo/Neo4j/Qdrant + a live chat provider), 11/11 steps:
@@ -109,6 +115,87 @@ listed as open are **done**, and the fourth was a real gap — now closed.
   rows that still carry no `owner_id` for one owner, idempotently: a second
   run claims nothing, and rows that already have an owner are never
   touched.
+
+## UX, accounts & back-office release (PR #157/#158, 2026-11-25)
+
+Target: a handful of invited users. Plan and per-phase status:
+[`UX_TENANCY_BACKOFFICE_PLAN.md`](architecture/UX_TENANCY_BACKOFFICE_PLAN.md). UX-0…UX-7
+are implemented: invite-only signup (`MONITOR_SIGNUP_MODE`), password reset by email
+(verified in CI against a local SMTP sink), first-admin bootstrap
+(`scripts/create_admin.py`), admin Users/Invites/Usage/Providers tabs, every
+user-scoped write tool owner-checked at the tool boundary (exceptions listed in
+`MULTI_TENANCY_PLAN.md` §4), GM Assistant page split, PlayConsole split with
+reconnect/cancel and rewind-based undo/edit/regenerate, ESLint gated in CI.
+
+Operator steps still required for a deployment (not code): SMTP credentials for the
+reset email, and `MONITOR_PROVIDER_KEY_ENCRYPTION_KEY` (unset → provider keys stored in
+plaintext). Known edge: a rewind landing on the start of a conversation does not reset the
+session's `conversation_active` fields.
+
+## Marketplace (MP-10, MP-11, 2026-12-01)
+
+Users publish worlds, standalone characters and character templates as frozen,
+sanitized listings; other signed-in users browse `/marketplace` and import their
+own copy. World imports become a new world committed by CanonKeeper. Content
+backed by ingested documents needs the publisher's attestation. Plan and status:
+[`MARKETPLACE_PLAN.md`](architecture/MARKETPLACE_PLAN.md). The old
+`/api/ingest/packs/public` gallery was retired.
+
+Live-verified 2026-12-01 against a local Docker stack with auth enabled (not yet
+on Fly):
+
+- `scripts/live_tenancy_smoke.py`, all stages: 55/55 checks pass, including the
+  14 marketplace checks (character publish, import, unlist, relist, admin remove).
+- A world round trip on real Neo4j: user A built a world (two same-named
+  instances of one archetype, relationships, canon- and proposed-level facts and
+  axioms), published it, and user B imported it. The copy matched the source
+  graph exactly. A retconned entity, a player-knowledge fact and a scene-backed
+  fact existed in the source and were left out. The listing contained no
+  internal ids.
+- Browser: login and "Import a copy" through the production Next.js build
+  (201, no 403), which confirms the CSRF header fix.
+
+Also fixed the same day: the frontend sent the CSRF header only on a few auth
+calls, so every other browser write would have been refused (403) on an
+auth-enabled deploy (`ded9d0d`).
+
+## Usability test and tenancy audit (2026-12-01)
+
+Two users (a builder and an importer) used the app in a real browser on a local
+auth-on stack, deciding each step from the screen. It found, and this branch
+fixes:
+
+- **Cross-tenant leaks.** The Entities tab listed other users' entities and
+  opened their private profiles; `POST /entities/entities` and `/batch` created
+  entities in another user's universe (the router guard read only path and
+  query ids, and the entity tools never asserted ownership); the portrait and
+  scene routes, `/entities/generate`, `/ingest/packs/merge` and
+  `/ingest/proposals/batch` took another user's character, conversation, pack
+  or proposal; `/ingest/kgs` listed every user's packs; the Explorer rooted the
+  graph at the first universe in the database. `resource_route_guard` now also
+  checks ids in a JSON body, the entity tools assert ownership when an owner is
+  bound, and `tests/test_no_ignored_model_kwargs.py` fails on any data-layer
+  model built with a keyword that is not a field (pydantic ignores it silently).
+  The live smoke now creates a world entity and probes these routes (56/56).
+- **Blockers.** A blank world needed a description the forms call optional
+  (silent 503/404); batch delete returned 500 for everyone.
+- **Honesty.** Non-admins saw a red "Offline" and "Health unreachable".
+  Internal labels (Q-11, P-18) removed from user screens.
+
+Decisions and known limits:
+
+- `/change-log` (the History page) is **operator-only**. Entries carry no owner
+  or universe, so a per-user view cannot be filtered before pagination. Per-user
+  history needs a `universe_id` on entries and a backfill.
+- Game-system create, edit and delete are admin-only (systems are shared and
+  ownerless); there was no create button for regular users.
+- `/modes/active` keeps one process-wide value: one user's change applies to
+  everyone.
+- The world, universe and ego graphs fetch up to 1000 relationships across all
+  universes and filter afterwards; past 1000 relationships in a shared database
+  a user's edges would drop. Ownership should filter before the limit.
+- Not covered: play (needs an AI provider), and imported worlds do not yet show
+  where they came from.
 
 ## GM Assistant wave (2026-11-11)
 
@@ -426,9 +513,12 @@ Tracked in `docs/architecture/GAP_REMEDIATION_PLAN.md`. Summary:
    defaults (resolver / gm_agent / gm_awareness / scene_loop) intentionally
    untouched — all production callers pass `play_mode` explicitly
    (verified grep).
-4. **Co-Pilot mode polish** — web `/gm` surface exists; CLI `monitor copilot` never
-   shipped; end-to-end human-GM workflow unpolished. Full plan:
-   `docs/architecture/GM_ASSISTANT_MODE_PLAN.md`.
+4. **Co-Pilot field validation** — CF-1…CF-15 are code-level done on the web `/gm`
+   surface (see the GM Assistant sections above); the CLI `monitor copilot` was dropped
+   (web-only, DOC-1). **Open: the G11 human table test has never run**, and it gates
+   calling EPIC 7 complete; the CF-10 audio live pass (phase 5) is also open. Plans:
+   `docs/architecture/GM_ASSISTANT_MODE_PLAN.md`,
+   `docs/architecture/gm-assistant-gap-plans/G11-table-test.md`.
 5. **Portable character templates (P&F §6)** — **Phase 1 shipped 2026-11-07**
    (data-layer contract): a `CharacterTemplate` schema (name, concept,
    personality, backstory beats, voice, portrait, first message, GM notes —
@@ -521,6 +611,10 @@ plus `GM_LOOKUP_LATENCY` logging past the 30s lookup budget, and an opt-in
 narrator skip for simple Q&A turns (`MONITOR_NARRATOR_SKIP_SIMPLE_TURNS`).
 Still unscheduled: classifier-based route matching, merging the narrator
 compat check into the refine call (see the plan, section 4).
+**No p50/p95 measurement has been recorded yet** (as of 2026-11-30): the target is
+enforced by a warning in code, but whether turns meet it is unmeasured. Run
+`scripts/measure_turn_latency.py` against a live stack and record the result in
+`docs/testing/`.
 
 ## Deferred (formal)
 
@@ -541,3 +635,58 @@ compat check into the refine call (see the plan, section 4).
 > Note: `docs/blog/post-09-current-state/draft.md` describes the system as of June 2026
 > and is kept as a dated snapshot — several of its "what's missing" items have since
 > shipped. Do not treat it as current status.
+
+## Live Play test of both narrative systems (2026-12-01, fixed 2026-12-04)
+
+Real Play as a logged-in user against MiniMax (GM) and local Ollama
+(embeddings), Narrative Weighted and Narrative Pure. Found on 12-01, fixed and
+re-played live on 12-04; every fix has a test that fails on the old code.
+
+**Fixed:**
+- Axiom listing ignored its universe filter (WHERE after OPTIONAL MATCH), so
+  another tenant's axioms steered a world's opening.
+- Typed "begin story" was a 500 in real auth mode (principal not passed).
+- Weighted targets: the GM's meet-or-beat DC was used directly as the
+  roll-under target (standard 12, harder = easier). Standard now sits on the
+  base 10, moved against difficulty within the +/-3 ladder.
+- Narration contradicted the dice: the refine prompt received only the word
+  "success" (no draft, no roll, no divergence anchor). Outcome, draft, the
+  player's action and any pending roll now reach it; trivial turns succeed;
+  a proposed roll is narrated as undecided.
+- Resources seeded 0/0: the systems' `calculation` starting amounts were
+  ignored. Weighted now starts Stress 3/3, Momentum 1/1; Pure Resolve 3/3,
+  Momentum 2/2.
+- Spurious conditions ("hasted", "blessed" on every success): triggers were
+  matched against the label "success_level:success" with a 0.40 cut inside
+  the embedding noise band. Now the turn text, at 0.48, measured by
+  `scripts/eval_condition_triggers.py` (ordinary turns peak 0.473, real
+  conditions 0.498+). The margin is narrow; a typed model judgment (or a
+  narrator output field) would be sturdier.
+- Session Zero confirmation: natural wording ("Yes, that's all fine. Let's
+  begin.") is judged by a typed model call; the phrase list is the fast path.
+- The start question called the game system "the world"; it now gets the
+  world's name separately.
+
+Also fixed after review: number-gated condition triggers ("HP drops to 0")
+are decided by the tracked number, so the 0.48 cut cannot silence them; an
+empty GM draft (degraded GM call) no longer drops the dice result. Natural
+1 / 20 on roll-under are unit-tested, not yet seen live. Seen live on
+12-04: proposed rolls narrated as undecided and then resolved as rolled
+(success on 2, partial on 12, failure on 16); trivial and Pure turns succeed.
+
+**Open:**
+- A proposed roll auto-resolves on the player's *next* message even when that
+  message is a different action (the roll then decides the new action). The
+  same happens after a partial success: the next action is consumed as the
+  answer to the hidden "choose your cost" prompt.
+- When the refine call fails, the GM's pre-roll draft ships verbatim, which can
+  still contradict the roll.
+- The GM picked PRE (Presence) for climbing a mast in the storm.
+- "I roll" with no roll pending is treated as a declared outcome (success).
+- A GM-turn failure is shown to players as "the GM is gathering their
+  thoughts"; the cause is only in metadata.
+- Campaigns cards show an unexplained "needs review" badge.
+- Setup: a fresh install needs a chat provider *and* an embedding provider and
+  model pair (`seed_ollama_embedding_provider.py`,
+  `sync_pair_from_defaults.py`); nothing tells a new admin. The env-seeded
+  `minimax-light` profile uses model `M2-her`, which MiniMax answers with 404.

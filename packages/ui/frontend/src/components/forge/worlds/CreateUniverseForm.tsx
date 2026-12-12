@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Globe2, Loader2, X } from "lucide-react";
 import { universesApi } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import type { Universe } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -103,6 +104,11 @@ export function CreateUniverseForm({
         {mut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe2 className="w-4 h-4" />}
         Create Universe
       </button>
+      {mut.isError && (
+        <p role="alert" className="text-[11px] text-red-400">
+          Couldn&apos;t create it: {errorMessage(mut.error)}
+        </p>
+      )}
     </motion.div>
   );
 }

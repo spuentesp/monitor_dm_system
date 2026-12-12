@@ -17,6 +17,7 @@ import {
   MessagesSquare,
   Settings,
   ShieldCheck,
+  Store,
   UserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,7 @@ const NAV_GROUPS_BASE = [
     items: [
       { href: "/",         icon: Home,           label: "Campaigns", sub: "Your worlds & sessions",        accent: "cyan"   },
       { href: "/light-rp", icon: MessagesSquare, label: "Light RP",  sub: "Story-free character chats",    accent: "purple" },
+      { href: "/marketplace", icon: Store,      label: "Marketplace", sub: "Import shared worlds & characters", accent: "cyan" },
     ],
   },
   {

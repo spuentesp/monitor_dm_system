@@ -16,6 +16,7 @@ import {
   User,
   Wand2,
 } from "lucide-react";
+import { errorMessage } from "@/lib/errors";
 import { forgeApi, type QuickWorldResult } from "@/lib/api";
 import { useWorldContext } from "@/lib/world-context";
 import { cn } from "@/lib/utils";
@@ -222,10 +223,11 @@ export function QuickSeedForm({ showHeader = true }: { showHeader?: boolean }) {
                 <button
                   key={g}
                   onClick={() => setGenre(genre === g ? "" : g)}
+                  aria-pressed={genre === g}
                   className={cn(
                     "text-[11px] px-2 py-1 rounded-full border transition-all capitalize",
                     genre === g
-                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                      ? "bg-cyan-500/30 text-cyan-100 border-cyan-400/80 ring-1 ring-cyan-400/40"
                       : "border-white/10 text-slate-500 hover:text-slate-300",
                   )}
                 >
@@ -241,10 +243,11 @@ export function QuickSeedForm({ showHeader = true }: { showHeader?: boolean }) {
                 <button
                   key={t}
                   onClick={() => setTone(tone === t ? "" : t)}
+                  aria-pressed={tone === t}
                   className={cn(
                     "text-[11px] px-2 py-1 rounded-full border transition-all capitalize",
                     tone === t
-                      ? "bg-purple-500/15 text-purple-300 border-purple-500/35"
+                      ? "bg-purple-500/30 text-purple-100 border-purple-400/80 ring-1 ring-purple-400/40"
                       : "border-white/10 text-slate-500 hover:text-slate-300",
                   )}
                 >
@@ -292,7 +295,7 @@ export function QuickSeedForm({ showHeader = true }: { showHeader?: boolean }) {
         {mut.isError && (
           <div className="flex items-start gap-2 text-xs text-red-300">
             <AlertCircle className="w-4 h-4 flex-shrink-0 mt-px" />
-            <span>{mut.error instanceof Error ? mut.error.message : "World generation failed."}</span>
+            <span role="alert">{mut.error ? errorMessage(mut.error) : "World generation failed."}</span>
           </div>
         )}
       </div>

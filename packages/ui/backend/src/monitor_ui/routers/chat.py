@@ -51,7 +51,7 @@ from monitor_agents.loops.preplay_orchestrator import (
     start_character_interview,
     start_story_agreements,
 )
-from monitor_agents.loops.preplay_support import is_begin_story_command
+from monitor_agents.loops.preplay_support import confirms_agreements
 
 from .chat_game_system import (
     _GSR_AVAILABLE,
@@ -1016,7 +1016,7 @@ async def greet_character(
     return Message(**gm_msg)
 
 
-def _begin_story_intent(session: dict[str, Any], content: str) -> bool:
+async def _begin_story_intent(session: dict[str, Any], content: str) -> bool:
     """True when a chat message should trigger the same path as Begin Story.
 
     Mirrors ``begin_story``'s own guards: only while Session Zero agreements
@@ -1029,7 +1029,7 @@ def _begin_story_intent(session: dict[str, Any], content: str) -> bool:
     agreements = session.get("story_agreements")
     if not isinstance(agreements, dict) or agreements.get("confirmed"):
         return False
-    return is_begin_story_command(content)
+    return await confirms_agreements(content, agreements)
 
 
 @router.post(
@@ -1204,10 +1204,10 @@ async def _execute_send_message(
             db_save_session=_db_save_session,
             db_load_messages=_db_load_messages,
         )
-    elif _begin_story_intent(session, body.content):
+    elif await _begin_story_intent(session, body.content):
         # Typed "begin story" (or "confirm", "looks good", …) while Session
         # Zero awaits confirmation — run the same finalize path as the button.
-        return await begin_story(session_id)
+        return await begin_story(session_id, principal)
     elif session.get("phase") in (
         "awaiting_character",
         "character_interview",
@@ -1882,7 +1882,7 @@ async def skip_preplay(session_id: str, principal: Principal = Depends(get_curre
 
     _pop_session_zero_loop(session_id)
     _pop_char_creation_loop(session_id)
-    return await begin_story(session_id)
+    return await begin_story(session_id, principal)
 
 
 # ---------------------------------------------------------------------------
@@ -2101,9 +2101,9 @@ async def chat_websocket(websocket: WebSocket, session_id: str) -> None:
             # same finalize path as the Begin Story button. begin_story
             # persists the opening and streams it to every subscriber
             # (this socket included) via fanout_completed_gm_message.
-            if _begin_story_intent(_SESSIONS.get(session_id, {}), content):
+            if await _begin_story_intent(_SESSIONS.get(session_id, {}), content):
                 try:
-                    await begin_story(session_id)
+                    await begin_story(session_id, principal)
                     continue
                 except HTTPException:
                     pass  # fall through to the normal pre-play turn

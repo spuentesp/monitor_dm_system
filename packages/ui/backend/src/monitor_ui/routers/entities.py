@@ -59,7 +59,14 @@ from pydantic import BaseModel
 from monitor_ui.config import get_settings
 
 from monitor_data.db.postgres import PostgresClient
-from monitor_ui.auth import Principal, get_current_user, get_postgres, is_local_mode, usage_quota_guard
+from monitor_ui.auth import (
+    Principal,
+    get_current_user,
+    get_postgres,
+    is_local_mode,
+    require_admin,
+    usage_quota_guard,
+)
 from monitor_ui.ownership import (
     owned_world_ids,
     require_character_owner,
@@ -135,10 +142,21 @@ _settings = get_settings()
 
 
 async def _query_npcs(
-    q: str | None, limit: int, offset: int, entity_types: list[str] | None = None,
+    q: str | None,
+    limit: int,
+    offset: int,
+    entity_types: list[str] | None = None,
     universe_id: str | None = None,
+    owned_universe_ids: list[str] | None = None,
 ) -> tuple[list[NPC], int]:
-    """Query Neo4j for entities of any type."""
+    """Query Neo4j for entities of any type.
+
+    ``owned_universe_ids`` is the caller's ownership scope: None only in
+    auth-disabled local mode; an empty list yields no rows, never an
+    unscoped fallback (plan D4).
+    """
+    if owned_universe_ids is not None and not owned_universe_ids:
+        return [], 0
     try:
         from monitor_data.db.neo4j import get_neo4j_client
 
@@ -150,6 +168,10 @@ async def _query_npcs(
         if universe_id:
             where_parts.append("e.universe_id = $universe_id")
             params["universe_id"] = universe_id
+
+        if owned_universe_ids is not None:
+            where_parts.append("e.universe_id IN $owned_universe_ids")
+            params["owned_universe_ids"] = owned_universe_ids
 
         if entity_types:
             where_parts.append("e.entity_type IN $entity_types")
@@ -487,12 +509,14 @@ async def list_npcs(
     universe_id: str | None = Query(default=None, description="Restrict to one universe"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> PaginatedNPCs:
     entity_types = [t.strip() for t in entity_type.split(",") if t.strip()] if entity_type else None
-    if universe_id:
-        items, total = await _query_npcs(q, limit, offset, entity_types, universe_id)
-    else:
-        items, total = await _query_npcs(q, limit, offset, entity_types)
+    # universe_id (when given) is owner-checked by the router guard; without
+    # it the list must still be limited to the caller's own universes.
+    owned = await owned_world_ids(db, principal)
+    items, total = await _query_npcs(q, limit, offset, entity_types, universe_id or None, owned)
     return PaginatedNPCs(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -790,7 +814,7 @@ def _rpg_system_from_response(system: GameSystemResponse) -> RPGSystem:
     )
 
 
-@router.post("/systems", response_model=RPGSystem, status_code=201)
+@router.post("/systems", response_model=RPGSystem, status_code=201, dependencies=[Depends(require_admin)])
 async def create_system(body: RPGSystemCreateRequest) -> RPGSystem:
     """Hand-author a game system with no source PDF (Finding 8, second gap).
 
@@ -806,7 +830,9 @@ async def create_system(body: RPGSystemCreateRequest) -> RPGSystem:
     return _rpg_system_from_response(created)
 
 
-@router.put("/systems/{system_id}", response_model=RPGSystem)
+# Game systems are shared, ownerless documents: editing or deleting one
+# changes it for every user, so these mirror /api/systems (admin-only).
+@router.put("/systems/{system_id}", response_model=RPGSystem, dependencies=[Depends(require_admin)])
 async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSystem:
     uid = validate_uuid(system_id, "system id")
 
@@ -817,7 +843,7 @@ async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSyst
     return _rpg_system_from_response(updated)
 
 
-@router.delete("/systems/{system_id}", status_code=204)
+@router.delete("/systems/{system_id}", status_code=204, dependencies=[Depends(require_admin)])
 async def delete_system(system_id: str) -> None:
     """Delete a game system from MongoDB."""
     uid = validate_uuid(system_id, "system id")
@@ -1074,6 +1100,60 @@ async def create_character_endpoint(
     return CharacterDetail(**_serialise_character(doc))
 
 
+def create_character_with_lorebook(
+    create: CharacterCreate,
+    lorebook_entries: list[Any],
+    scan_config: Any,
+    *,
+    owner_id: str,
+) -> dict[str, Any]:
+    """Create a standalone character owned by ``owner_id`` plus its embedded lorebook.
+
+    Shared by the card-upload import and the marketplace import (MP-11).
+    """
+    from monitor_data.tools.mongodb_tools.lorebook_tools import (
+        mongodb_bulk_create_lorebook_entries,
+        mongodb_save_scan_config,
+    )
+
+    doc = _create_character_doc({**create.model_dump(), "owner_id": owner_id})
+    character_id = doc.get("id") or doc.get("_id")
+    if character_id and lorebook_entries:
+        mongodb_bulk_create_lorebook_entries(character_id=str(character_id), entries=lorebook_entries)
+        mongodb_save_scan_config(str(character_id), scan_config)
+    return doc
+
+
+def character_card_for(character_id: str) -> dict[str, Any] | None:
+    """A standalone character as a chara_card_v2 dict with its lorebook, or None.
+
+    Callers check ownership first. Shared by card export and marketplace
+    publishing (MP-10).
+    """
+    from monitor_data.tools.mongodb_tools.lorebook_tools import (
+        mongodb_get_lorebook_entries,
+        mongodb_get_scan_config,
+    )
+
+    from .character_cards import build_character_card
+
+    doc = _get_character_doc(character_id)
+    if not doc:
+        return None
+    entries = mongodb_get_lorebook_entries(
+        character_id,
+        sort_by="order",
+        ascending=True,
+        include_inactive=True,
+    )
+    scan_config = mongodb_get_scan_config(character_id)
+    return build_character_card(
+        _serialise_character(doc),
+        lorebook_entries=[e.model_dump() for e in entries],
+        scan_config=scan_config,
+    )
+
+
 @router.post("/characters/import-card", response_model=CharacterDetail, status_code=201)
 async def import_character_card(
     file: UploadFile = File(...), principal: Principal = Depends(get_current_user)
@@ -1083,10 +1163,6 @@ async def import_character_card(
     Also imports any embedded ``character_book`` lorebook entries. For CharX
     archives, the icon asset is uploaded to MinIO and bound as the avatar.
     """
-    from monitor_data.tools.mongodb_tools.lorebook_tools import (
-        mongodb_bulk_create_lorebook_entries,
-        mongodb_save_scan_config,
-    )
     from .character_cards import (
         extract_charx_assets,
         is_charx_file,
@@ -1126,12 +1202,7 @@ async def import_character_card(
             # still a valid import.
             logger.warning("charx asset extraction failed, importing without avatar: %s", exc)
 
-    doc = _create_character_doc({**create.model_dump(), "owner_id": str(principal.user_id)})
-    character_id = doc.get("id") or doc.get("_id")
-    if character_id and lorebook_entries:
-        mongodb_bulk_create_lorebook_entries(character_id=str(character_id), entries=lorebook_entries)
-        mongodb_save_scan_config(str(character_id), scan_config)
-
+    doc = create_character_with_lorebook(create, lorebook_entries, scan_config, owner_id=str(principal.user_id))
     return CharacterDetail(**_serialise_character(doc))
 
 
@@ -1142,29 +1213,11 @@ async def export_character_card(character_id: str, principal: Principal = Depend
 
     Includes the character's lorebook as an embedded ``character_book``.
     """
-    from monitor_data.tools.mongodb_tools.lorebook_tools import (
-        mongodb_get_lorebook_entries,
-        mongodb_get_scan_config,
-    )
-    from .character_cards import build_character_card
-
     await require_character_owner(principal, character_id)
-    doc = _get_character_doc(character_id)
-    if not doc:
+    card = character_card_for(character_id)
+    if card is None:
         raise HTTPException(status_code=404, detail="Character not found")
-
-    entries = mongodb_get_lorebook_entries(
-        character_id,
-        sort_by="order",
-        ascending=True,
-        include_inactive=True,
-    )
-    scan_config = mongodb_get_scan_config(character_id)
-    return build_character_card(
-        _serialise_character(doc),
-        lorebook_entries=[e.model_dump() for e in entries],
-        scan_config=scan_config,
-    )
+    return card
 
 
 @router.get("/characters", response_model=list[CharacterDetail])
@@ -2379,6 +2432,8 @@ async def batch_create_entities(
 async def batch_update_entities(
     # reason: FastAPI body parameter typed as bare `dict`; mypy rejects dynamic body schemas without an Annotated[Body(), ...] wrapping
     body: dict,  # type: ignore
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
     # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 ) -> dict:  # type: ignore
     """Update multiple entities in a single operation.
@@ -2399,6 +2454,12 @@ async def batch_update_entities(
         request = EntityBatchUpdateRequest(**body)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # The ids sit inside the body's list, out of the router guard's sight:
+    # every one must be an entity in a universe the caller owns (all-or-nothing).
+    await require_entities_owner(
+        db, principal, [i["entity_id"] for i in request.updates if isinstance(i.get("entity_id"), (str, UUID))]
+    )
 
     updates = []
     for item in request.updates:
@@ -2448,8 +2509,7 @@ async def batch_delete_entities(
         result = neo4j_batch_delete_entities(
             entity_ids=request.entity_ids,
             force=request.force,
-            # reason: Pydantic request model attribute `continue_on_error` is typed `bool` but data-layer tool expects `bool | None`; dynamic attribute type can't be narrowed without Annotated[]
-            continue_on_error=request.continue_on_error,  # type: ignore
+            continue_on_error=request.continue_on_error,
         )
         return result
     except ValueError as exc:
