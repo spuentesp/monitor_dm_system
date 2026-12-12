@@ -2509,8 +2509,7 @@ async def batch_delete_entities(
         result = neo4j_batch_delete_entities(
             entity_ids=request.entity_ids,
             force=request.force,
-            # reason: Pydantic request model attribute `continue_on_error` is typed `bool` but data-layer tool expects `bool | None`; dynamic attribute type can't be narrowed without Annotated[]
-            continue_on_error=request.continue_on_error,  # type: ignore
+            continue_on_error=request.continue_on_error,
         )
         return result
     except ValueError as exc:

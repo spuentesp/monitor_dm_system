@@ -1100,7 +1100,7 @@ class Narrator(BaseAgent):
         return rtype in cls._SIMPLE_QA_TYPES and rtype not in cls._OUTCOME_ROLLED_TYPES
 
     @staticmethod
-    def _outcome_summary(resolution):  # type: ignore[no-untyped-def]
+    def _outcome_summary(resolution: dict[str, Any] | None) -> str:
         """One-line factual summary of the resolution for the compat check."""
         if not resolution:
             return "no outcome yet"
@@ -1223,7 +1223,7 @@ class Narrator(BaseAgent):
 
         compat = "COMPATIBLE"  # default for non-rolled turns
         if a_roll_happened:
-            outcome_summary = self._outcome_summary(resolution)  # type: ignore[no-untyped-call]
+            outcome_summary = self._outcome_summary(resolution)
             try:
                 pred = self._compat_check(draft=draft_text, outcome_summary=outcome_summary)
                 compat = self._normalize_compat(getattr(pred, "verdict", None))  # type: ignore[no-untyped-call]
@@ -1283,7 +1283,7 @@ class Narrator(BaseAgent):
             "tool_calls_made": list(getattr(gm_verdict, "tool_calls_made", []) or []),
         }
         if compat == "DIVERGES":
-            resolution_summary["outcome_anchor"] = self._outcome_summary(resolution)  # type: ignore[no-untyped-call]
+            resolution_summary["outcome_anchor"] = self._outcome_summary(resolution)
         # The settled outcome travels with every refine, not only when the
         # compat check flags a divergence: live play (2026-12-01) showed a
         # roll-under success and two no-roll successes narrated as failures,
