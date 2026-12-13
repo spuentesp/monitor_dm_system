@@ -283,7 +283,15 @@ const ROLE_COLORS: Record<string, string> = {
   image: "text-fuchsia-300 bg-fuchsia-500/10 border-fuchsia-500/20",
 };
 
-function ProviderCard({ conn, models }: { conn: LLMConnection; models: string[] }) {
+export function ProviderCard({
+  conn,
+  models,
+  embeddings,
+}: {
+  conn: LLMConnection;
+  models: string[];
+  embeddings: LLMConnection[];
+}) {
   const qc = useQueryClient();
   const [showKey, setShowKey] = useState(false);
   const [editModel, setEditModel] = useState(false);
@@ -321,6 +329,11 @@ function ProviderCard({ conn, models }: { conn: LLMConnection; models: string[] 
       qc.invalidateQueries({ queryKey: SETTINGS_KEYS.providers });
       setEditRole(false);
     },
+  });
+
+  const updateEmbedding = useMutation({
+    mutationFn: (id: string) => llmApi.updateProvider(conn.id, { embedding_provider_id: id }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: SETTINGS_KEYS.providers }),
   });
 
   const setDefault = useMutation({
@@ -467,7 +480,43 @@ function ProviderCard({ conn, models }: { conn: LLMConnection; models: string[] 
         {updateModel.isError && (
           <p className="text-[10px] text-red-400 mt-1">Failed to update model</p>
         )}
+        {conn.role === "embedding" && (
+          <p className="text-[10px] text-slate-500">
+            {conn.embedding_dimension
+              ? `${conn.embedding_dimension}-dimensional vectors`
+              : "Vector size not measured yet. Use Test."}
+          </p>
+        )}
       </div>
+
+      {conn.role === "standard" && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor={`embedding-${conn.id}`}
+            className="text-[10px] font-medium text-slate-600 uppercase tracking-wide"
+          >
+            Embedding model
+          </label>
+          <select
+            id={`embedding-${conn.id}`}
+            value={conn.embedding_provider_id ?? ""}
+            disabled={updateEmbedding.isPending}
+            onChange={(e) => updateEmbedding.mutate(e.target.value)}
+            className="input-cyber w-full text-xs"
+          >
+            <option value="">Default embedding model</option>
+            {embeddings.map((e) => (
+              <option key={e.id} value={e.id}>{e.name} ({e.model})</option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-500">
+            Each embedding model has its own search index. After a change, sources must be indexed again.
+          </p>
+          {updateEmbedding.isError && (
+            <p className="text-[10px] text-red-400">Failed to update embedding model</p>
+          )}
+        </div>
+      )}
 
       {conn.api_key_masked && (
         <div className="space-y-1.5">
@@ -713,6 +762,7 @@ export function LLMProvidersPanel() {
                   key={p.id}
                   conn={p}
                   models={modelCache[p.provider] ?? []}
+                  embeddings={providers.filter((e) => e.role === "embedding")}
                 />
               ))}
             </div>

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re as _re
 from pathlib import Path as _Path
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -747,10 +748,59 @@ async def test_embedder_live_model_drift_fails_loud():
     # Live row's model differs from the pair (this is the bug the gatekeeper
     # is designed to prevent).
     pg.provider_get_by_role = AsyncMock(return_value=_embed_row("gemini/gemini-embedding-001", "google_ai_studio"))
+    pg.provider_list_by_role = AsyncMock(return_value=[_embed_row("gemini/gemini-embedding-001", "google_ai_studio")])
     pg.close = AsyncMock()
     e = Embedder(pair, pg=pg, preflight_enabled=False)
     with pytest.raises(EmbedderProviderError, match="does not match active pair.embedding_model"):
         await e.embed("hi")
+
+
+@pytest.mark.asyncio
+async def test_embedder_finds_the_registered_row_when_it_is_not_the_default():
+    """The pair's embedding is the chat model's, not necessarily the default."""
+    pg = MagicMock()
+    pg.provider_get_by_role = AsyncMock(return_value=_embed_row("gemini-embedding-001", "google_ai_studio", "other"))
+    pg.provider_list_by_role = AsyncMock(
+        return_value=[
+            _embed_row("gemini-embedding-001", "google_ai_studio", "other"),
+            _embed_row("ollama/nomic-embed-text", "ollama", "right"),
+        ]
+    )
+    pg.close = AsyncMock()
+    aembedding = AsyncMock(return_value=MagicMock(data=[{"embedding": [0.5]}]))
+    with patch("monitor_data.retrieval.embedder.litellm.aembedding", new=aembedding):
+        await Embedder(_sample_pair(), pg=pg, preflight_enabled=False).embed("hi")
+    assert aembedding.await_args.kwargs["api_key"] == "right"
+    assert aembedding.await_args.kwargs["model"] == "ollama/nomic-embed-text"
+
+
+@pytest.mark.asyncio
+async def test_preflight_probes_the_pairs_model_and_dimension(monkeypatch):
+    """The probe used the EMBEDDING_* variables, not the registered model, so
+    a correct registration could be refused and a wrong one accepted."""
+    from monitor_data.retrieval.embedding_health import get_embedding_health_checker, reset_embedding_health_checker
+    from monitor_data.retrieval.errors import EmbeddingModelMissingError
+
+    pair = replace(
+        _sample_pair(),
+        embedding_model="gemini-embedding-001",
+        embedding_provider="google_ai_studio",
+        embedding_dimension=3,
+    )
+    pg = MagicMock()
+    pg.provider_get_by_role = AsyncMock(return_value=_embed_row("gemini-embedding-001", "google_ai_studio"))
+    pg.close = AsyncMock()
+    reset_embedding_health_checker()
+    try:
+        with patch("litellm.aembedding", new=AsyncMock(return_value=MagicMock(data=[{"embedding": [0.1] * 3}]))):
+            assert await Embedder(pair, pg=pg).embed("hi") == [0.1] * 3
+            assert (await Embedder(pair, pg=pg).health()).vector_dim == 3
+            assert get_embedding_health_checker() is not None
+            # Another registration is probed again, not answered from the cache.
+            with pytest.raises(EmbeddingModelMissingError, match="registered dimension is 768"):
+                await Embedder(replace(pair, embedding_dimension=768), pg=pg).embed("hi")
+    finally:
+        reset_embedding_health_checker()
 
 
 # ===========================================================================

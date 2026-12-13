@@ -52,6 +52,7 @@ from monitor_data.schemas.llm_config import (
     EffectiveLLMConfig,
     LLMProviderType,
     ModelRole,
+    provider_api_key_from_env,
 )
 from monitor_data.usage import (
     enforce_owner_quota_async,
@@ -436,34 +437,13 @@ class LLMRegistry:
         if config.api_key:
             return config.api_key
 
-        env_lookups: dict[LLMProviderType, list[str]] = {
-            LLMProviderType.GITHUB_MODELS: [
-                "GITHUB_MODELS_TOKEN",
-                "GITHUB_TOKEN",
-                "GH_TOKEN",
-            ],
-            LLMProviderType.GOOGLE_AI_STUDIO: ["GOOGLE_API_KEY"],
-            LLMProviderType.OPENAI: ["OPENAI_API_KEY"],
-            LLMProviderType.GROQ: ["GROQ_API_KEY"],
-            LLMProviderType.OPENROUTER: ["OPENROUTER_API_KEY"],
-            LLMProviderType.Z_AI: ["Z_AI_API_KEY"],
-            LLMProviderType.MINIMAX: ["MINIMAX_API_KEY"],
-            LLMProviderType.ANTHROPIC: ["ANTHROPIC_API_KEY"],
-            LLMProviderType.AZURE_OPENAI: ["AZURE_OPENAI_API_KEY"],
-        }
-
         # MiniMax also checks for a custom base URL
         if config.provider == LLMProviderType.MINIMAX:
             base_url_override = os.getenv("MINIMAX_BASE_URL", "").strip()
             if base_url_override:
                 config.base_url = base_url_override
 
-        for env_var in env_lookups.get(config.provider, []):
-            value = os.getenv(env_var, "").strip()
-            if value:
-                return value
-
-        return ""
+        return provider_api_key_from_env(config.provider)
 
     def _build_client(self, config: EffectiveLLMConfig) -> LLMClient:
         """Instantiate and instructor-wrap the correct SDK client."""

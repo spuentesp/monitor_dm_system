@@ -382,6 +382,10 @@ export interface LLMConnection {
   latency_ms: number | null;
   is_default: boolean;
   role: "light" | "standard" | "heavy" | "embedding" | "image" | "transcription";
+  /** Chat models: the embedding provider registered for this model; null = the default one. */
+  embedding_provider_id?: string | null;
+  /** Embedding models: measured vector length. */
+  embedding_dimension?: number | null;
 }
 
 export interface NodeAssignment {

@@ -3,7 +3,7 @@
 Verify :class:`EmbeddingHealthChecker` catches the failure modes that
 bit the 2026-07-22 Fallout ingest:
   - Ollama registry 404 (model not pulled)
-  - vector_dim mismatch vs. settings.embedding_dimension
+  - vector_dim mismatch vs. the registered dimension
   - provider unreachable
 
 Run hermetically: every external surface is mocked.

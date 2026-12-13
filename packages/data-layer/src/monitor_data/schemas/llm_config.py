@@ -26,6 +26,7 @@ need a custom endpoint (Azure OpenAI, Ollama on a non-default port, any
 
 from __future__ import annotations
 
+import os
 from enum import StrEnum
 from typing import Any
 
@@ -113,6 +114,28 @@ PROVIDER_BASE_URLS: dict[str, str] = {
     LLMProviderType.Z_AI: "https://api.z.ai/api/coding/paas/v4",
     LLMProviderType.MINIMAX: "https://api.minimax.io/anthropic",  # Anthropic-compatible endpoint
 }
+
+# Environment variables that can hold each provider's API key, in order.
+PROVIDER_API_KEY_ENV: dict[str, tuple[str, ...]] = {
+    LLMProviderType.GITHUB_MODELS: ("GITHUB_MODELS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"),
+    LLMProviderType.GOOGLE_AI_STUDIO: ("GOOGLE_API_KEY",),
+    LLMProviderType.OPENAI: ("OPENAI_API_KEY",),
+    LLMProviderType.GROQ: ("GROQ_API_KEY",),
+    LLMProviderType.OPENROUTER: ("OPENROUTER_API_KEY",),
+    LLMProviderType.Z_AI: ("Z_AI_API_KEY",),
+    LLMProviderType.MINIMAX: ("MINIMAX_API_KEY",),
+    LLMProviderType.ANTHROPIC: ("ANTHROPIC_API_KEY",),
+    LLMProviderType.AZURE_OPENAI: ("AZURE_OPENAI_API_KEY",),
+}
+
+
+def provider_api_key_from_env(provider: str) -> str:
+    """The provider's API key from the environment, or ``""``."""
+    for name in PROVIDER_API_KEY_ENV.get(provider, ()):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
 
 
 # =============================================================================

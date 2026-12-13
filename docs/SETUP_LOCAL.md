@@ -32,12 +32,8 @@ list and inline docs):
 
 - `POSTGRES_*`, `MONGODB_URI`, `MONGODB_PASSWORD`, `QDRANT_URI`, `NEO4J_PASSWORD`,
   `MINIO_*`, `REDIS_URL` — service endpoints/credentials.
-- `EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=nomic-embed-text:latest`,
-  `EMBEDDING_DIMENSION=768`, `EMBEDDING_BASE_URL=http://localhost:11434` — must
-  match the active model pair and the Qdrant collection dimensions (see step 5).
-  A missing `EMBEDDING_DIMENSION` silently defaults to 1536 and every write to
-  Qdrant fails the dimension guard; a missing `EMBEDDING_BASE_URL` makes the
-  ingest-doctor embedding probe report "base_url is empty".
+- The embedding model is not an environment variable: it is the `llm_providers`
+  row with role `embedding` (see step 5). Its vector dimension is measured.
 - `MONITOR_AUTH_DISABLED=true` — **local development only**. Lets scripts
   (`scripts/live_gameplay_smoke.py`, curl) drive the API without a login. Leave
   it `false` (or unset) for anything reachable by other people; the browser flow
@@ -194,7 +190,7 @@ markdown transcript.
 | Symptom | Cause / fix |
 |---------|-------------|
 | `no active model_pair is registered` | step 5 — run `sync_pair_from_defaults.py` |
-| `ensure_collection` dimension guard fails | `EMBEDDING_DIMENSION`/pair/collections disagree — fix `.env`, re-run step 5.3 |
+| Retrieval returns nothing after changing the chat or embedding model | each embedding model has its own index — fill the new one with `scripts/reindex_embeddings.py --yes` |
 | Backend up but API says `Not authenticated` | `MONITOR_AUTH_DISABLED` is `false`; either log in or set it `true` locally and restart the backend |
 | Provider test 401 from Z.AI | the stored tokens are expired — use another tier row |
 | GLiNER container restarts | `docker logs monitor-gliner`; needs the rebuilt image (backbone baked in) |

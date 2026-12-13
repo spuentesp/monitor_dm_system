@@ -47,11 +47,6 @@ kill_timeout = "60s"
   REDIS_SOCKET_TIMEOUT = "1.0"
   REDIS_CONNECT_TIMEOUT = "2.0"
 
-  # Hosted embeddings (OpenAI-compatible); no Ollama on Fly.
-  EMBEDDING_PROVIDER = "openai"
-  EMBEDDING_MODEL = "text-embedding-3-small"
-  EMBEDDING_DIMENSION = "1536"
-
   # GLiNER is not deployed; LLM extraction paths still run.
   NLP_ENABLED = "false"
 

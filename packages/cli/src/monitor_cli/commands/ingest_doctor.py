@@ -31,7 +31,7 @@ console = Console()
 
 async def _gather_doctor_report(*, force: bool) -> dict[str, Any]:
     from monitor_data.db.mongodb import get_mongodb_client
-    from monitor_data.retrieval.embedding_health import get_embedding_health_checker
+    from monitor_data.retrieval import default_retrieval_service
 
     report: dict[str, Any] = {}
 
@@ -76,12 +76,7 @@ async def _gather_doctor_report(*, force: bool) -> dict[str, Any]:
 
     # Embedding health (cheap cached or fresh probe)
     try:
-        checker = get_embedding_health_checker()
-        if force:
-            status = await checker.verify(force=True)
-        else:
-            cached = checker.last_cached_status()
-            status = cached if cached is not None else await checker.verify()
+        status = await default_retrieval_service().embedding_health(force=force)
         report["embedding_health"] = {
             "healthy": status.healthy,
             "model": status.model,

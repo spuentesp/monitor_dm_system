@@ -207,10 +207,8 @@ async def check_llm_providers() -> dict[str, Any]:
     """
     out_providers: dict[str, dict[str, Any]] = {}
     try:
-        from monitor_data.config import get_settings
         from monitor_data.db.postgres import PostgresClient
 
-        settings = get_settings()
         pg = PostgresClient()
         try:
             rows = await pg.providers_list()
@@ -234,7 +232,7 @@ async def check_llm_providers() -> dict[str, Any]:
             )
 
             checker = get_embedding_health_checker()
-            cached = checker.last_cached_status(force=False)
+            cached = checker.last_cached_status(force=False) if checker else None
             if cached is not None:
                 out_providers["_embedding_active"] = {
                     "status": "healthy" if cached.healthy else "unhealthy",
@@ -243,9 +241,10 @@ async def check_llm_providers() -> dict[str, Any]:
                     "detail": cached.detail,
                 }
             else:
+                default_embedding = next((r for r in rows if r.get("role") == "embedding"), {})
                 out_providers["_embedding_active"] = {
                     "status": "unknown",
-                    "model": settings.embedding_model,
+                    "model": default_embedding.get("model"),
                 }
         except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in check_llm_providers)
             logger.warning("Embedding health cache unavailable: %s", exc)

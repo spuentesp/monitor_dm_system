@@ -1,6 +1,6 @@
 # RetrievalService — one owner for embeddings, Qdrant, and retrieval
 
-> Status: living document. Last updated 2026-07-17.
+> Status: living document. Last updated 2026-12-12.
 > Module: `packages/data-layer/src/monitor_data/retrieval/`
 
 ## Why this exists
@@ -82,23 +82,45 @@ Contracts (`retrieval/contracts.py`): `Document(id, text, payload)`,
   It preserves original candidate indices so duplicate candidate texts each
   map back to their own slot.
 
-## Configuration & the pin
+## Which embedding model is used
 
-`RetrievalConfig.resolve()` (`retrieval/config.py`) resolves the embedding
-model with this precedence (first wins):
+Each chat model is registered with its embedding model. Both are rows in
+`llm_providers`, managed on the Configuration page or with `/api/llm/providers`:
 
-1. `RETRIEVAL_EMBEDDING_MODEL` env var — an explicit override/pin.
-2. PostgreSQL `llm_providers` row, role `embedding` (the mechanism
-   `embeddings._resolve_embedding_config` already uses).
-3. `settings.embedding_model` (env `EMBEDDING_MODEL` / default).
+- A chat row has `embedding_provider_id`, the embedding row it uses. When it is
+  empty, the model uses the default row with role `embedding`.
+- An embedding row has `embedding_dimension`, its vector length. It is measured
+  by asking the model for a vector, never assumed. If the model was unreachable
+  when the row was saved, it is measured on first use.
 
-The **dimension** is always `settings.embedding_dimension` (env
-`EMBEDDING_DIMENSION`) — the same value that drives `COLLECTION_CONFIGS` in
-`db/qdrant.py`, so the collection dimension and the config dimension are
-consistent by construction.
+The default row with role `standard` is the active chat model.
+`RetrievalConfig.resolve()` builds the active `model_pairs` row from it, its
+embedding and the default `light` row (HyDE and rerank). A pair with
+`auto_sync=false` is kept as written. No environment variable selects the
+embedding model.
 
-HyDE and rerank LLMs are resolved from `llm_providers` by role (default
-`light`), overridable via `RETRIEVAL_HYDE_MODEL` / `RETRIEVAL_RERANK_MODEL`.
+A row stores the provider's own model name (`gemini-embedding-001`,
+`nomic-embed-text:latest`). `retrieval/embedding_models.py` adds the LiteLLM
+prefix and finds the API key: the row's key, then the provider's environment
+variable (`PROVIDER_API_KEY_ENV`).
+
+## One index per embedding model
+
+Vectors from different models cannot be compared, so each model has its own
+Qdrant collections: `snippets__gemini-gemini-embedding-001`,
+`snippets__ollama-nomic-embed-text` and so on. Callers use the logical name
+(`snippets`). `RoutedQdrantClient` (`db/embedding_index.py`) translates it on
+every call, so no caller can read or write another model's vectors.
+
+- **Deletes** run on every model's collection. A deleted source does not come
+  back when its model is selected again.
+- **Collections from before this scheme** have the bare logical name. They keep
+  serving the model recorded in `retrieval_meta:<collection>`. If none was
+  recorded and the width matches, the active model is recorded as the owner.
+- **After a change of embedding model**, the new model's collections start empty.
+  `scripts/reindex_embeddings.py` fills them from another model's collections
+  and leaves those as they are.
+
 Toggles: `RETRIEVAL_ENABLE_HYDE`, `RETRIEVAL_ENABLE_RERANK` (both default on).
 
 ## Fail-loud vs fail-soft
@@ -112,6 +134,7 @@ Toggles: `RETRIEVAL_ENABLE_HYDE`, `RETRIEVAL_ENABLE_RERANK` (both default on).
 
 ## The model/dim guard
 
+Routing already separates the models; this guard is the second check.
 `ensure_collection` enforces three things:
 
 - **(a)** live Qdrant vector size == config dimension → else hard-fail.
@@ -122,23 +145,7 @@ Toggles: `RETRIEVAL_ENABLE_HYDE`, `RETRIEVAL_ENABLE_RERANK` (both default on).
   We never silently adopt a legacy collection into a model label.
 
 The per-collection meta is stored in `system_config` under
-`retrieval_meta:<collection>` as `{"model", "dimension"}`.
-
-## Migrating / fixing the live bug
-
-The guard hard-fails on a model mismatch by design, which forces the fix:
-
-1. Repoint the DB provider row to the model the index was built with (or the
-   one you want): `scripts/seed_ollama_embedding_provider.py` sets the
-   `llm_providers` role=`embedding` row to `ollama/nomic-embed-text` (768-dim,
-   local, unlimited). **Shared-DB write — run by an operator.**
-2. Re-embed everything with the pinned model:
-   `scripts/reindex_embeddings.py --dry-run` to preview, then `--yes` to
-   drop+rebuild each collection and record its model in meta. **Destructive —
-   operator-run.**
-
-Do these together: the reindex re-embeds with whatever the pin currently
-resolves to, so the provider row must already point at the intended model.
+`retrieval_meta:<physical collection>` as `{"model", "dimension"}`.
 
 ## Consumers
 
@@ -152,6 +159,10 @@ Demoted classifiers (`nearest`):
 
 ## Tests
 
+- `packages/data-layer/tests/test_db/test_embedding_index.py` — one index per
+  model on an in-process Qdrant: isolation, deletes, older collections.
+- `packages/data-layer/tests/test_pair_sync.py` — the embedding registered for a
+  chat model, measured dimensions.
 - `packages/data-layer/tests/test_retrieval_service.py` — config precedence,
   guard fail-loud on model + dim mismatch, `nearest` ranking, meta record.
 - `packages/data-layer/tests/test_retrieval_retrieve.py` — HyDE → embed →
