@@ -772,3 +772,14 @@ def test_the_test_button_asks_an_embedding_model_for_a_vector(provider_rows):
         result = client.post("/providers/emb/test").json()
     assert result["ok"] is True
     assert result["model_response"] == "3072-dimensional vector"
+
+
+def test_the_test_button_uses_the_key_from_the_environment(provider_rows, monkeypatch):
+    """It sent no key, so a provider the game could use never became connected,
+    and the game silently went to another provider."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "from-env")
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=MagicMock())) as post:
+        assert client.post("/providers/chat/test").json()["ok"] is True
+    assert post.await_args.kwargs["headers"]["x-goog-api-key"] == "from-env"
+    assert provider_rows["chat"]["status"] == "connected"
+    assert provider_rows["chat"]["api_key"] == ""

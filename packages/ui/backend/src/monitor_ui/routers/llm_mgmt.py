@@ -31,6 +31,7 @@ from monitor_data.db.postgres import (
     get_postgres_client,
     provider_key_encryption_enabled,
 )
+from monitor_data.schemas.llm_config import provider_api_key_from_env
 from pydantic import BaseModel
 
 log = structlog.get_logger()
@@ -846,8 +847,9 @@ async def test_provider(provider_id: str) -> TestResult:
     if not p:
         raise HTTPException(status_code=404, detail="Provider not found")
 
-    api_key = p.get("api_key") or ""
     provider = p["provider"]
+    # The same key the game will use: the row's, or the one in the environment.
+    api_key = p.get("api_key") or provider_api_key_from_env(provider)
     model = p["model"]
     base_url = p.get("base_url") or ""
 
