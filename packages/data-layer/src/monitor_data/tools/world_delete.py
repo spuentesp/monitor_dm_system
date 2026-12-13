@@ -22,7 +22,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from qdrant_client.models import FieldCondition, Filter, MatchAny
+from qdrant_client.models import FieldCondition, Filter, IsEmptyCondition, MatchAny, MatchValue, PayloadField
 
 from monitor_data.db.embedding_index import PhysicalName
 from monitor_data.db.minio import get_minio_client
@@ -78,9 +78,17 @@ LINK_FIELDS = (
     "content.universe_id",
     "content.story_id",
     "content.scene_id",
+    "content.session_id",
+    "content.conversation_id",
+    "content.entity_id",
+    "content.entity_ids",
     "payload.universe_id",
     "metadata.story_id",
 )
+
+# What says which world a document is in. One that names another world stays, even
+# if it links to something in this one: it is that world's, maybe another user's.
+_HOME_FIELDS = ("universe_id", "world_id", "content.universe_id", "payload.universe_id")
 
 # Documents that others point at, and the field they are pointed at by. They go
 # after the rest, so an interrupted run still finds what hangs from them.
@@ -115,8 +123,10 @@ def _batches(ids: Iterable[str]) -> Iterator[list[str]]:
         yield ordered[start : start + _BATCH]
 
 
-def _linked(ids: list[str]) -> dict[str, Any]:
-    return {"$or": [{field: {"$in": ids}} for field in LINK_FIELDS]}
+def _linked(uid: str, ids: list[str]) -> dict[str, Any]:
+    """Documents that link to one of ``ids`` and are not in a world other than ``uid``."""
+    here = [{field: {"$in": [uid, None, ""]}} for field in _HOME_FIELDS]
+    return {"$and": [*here, {"$or": [{field: {"$in": ids}} for field in LINK_FIELDS]}]}
 
 
 def _shared_collections(database: Any) -> list[str]:
@@ -136,17 +146,18 @@ def world_ids(universe_id: UUID | str) -> set[str]:
         for name, key in _ROOTS.items():
             collection = database[f"{prefix}{name}"]
             for batch in _batches(ids):
-                ids |= {str(v) for v in collection.distinct(key, _linked(batch)) if v}
+                ids |= {str(v) for v in collection.distinct(key, _linked(uid, batch)) if v}
     return ids
 
 
 def world_contents(universe_id: UUID | str) -> dict[str, int]:
     """What deleting the world would take, for the confirmation."""
-    ids = world_ids(universe_id)
+    uid = str(UUID(str(universe_id)))
+    ids = world_ids(uid)
     database = get_mongodb_client().get_database()
 
     def count(name: str) -> int:
-        return sum(int(database[name].count_documents(_linked(batch))) for batch in _batches(ids))
+        return sum(int(database[name].count_documents(_linked(uid, batch))) for batch in _batches(ids))
 
     return {"scenes": count("scenes"), "chats": count("chat_sessions"), "memories": count("character_memories")}
 
@@ -174,7 +185,7 @@ async def delete_world_records(universe_id: UUID | str) -> dict[str, int]:
     uid = str(UUID(str(universe_id)))
     await asyncio.to_thread(assert_universe_write, uid, resource="universe_delete")
     ids = await asyncio.to_thread(world_ids, uid)
-    cards = await asyncio.to_thread(_cards_with_images, ids)
+    cards = await asyncio.to_thread(_cards_with_images, uid, ids)
     files = await _delete_files(uid, ids, cards)
     vectors = await _delete_vectors(uid, ids)
     documents = await asyncio.to_thread(_delete_documents, uid, ids, cards)
@@ -183,13 +194,13 @@ async def delete_world_records(universe_id: UUID | str) -> dict[str, int]:
     return result
 
 
-def _cards_with_images(ids: set[str]) -> list[str]:
+def _cards_with_images(uid: str, ids: set[str]) -> list[str]:
     """Character cards whose portraits were made in the world."""
     database = get_mongodb_client().get_database()
     named: set[str] = set()
     for name in _CARD_IMAGES:
         for batch in _batches(ids):
-            named |= {str(v) for v in database[name].distinct("character_id", _linked(batch)) if v}
+            named |= {str(v) for v in database[name].distinct("character_id", _linked(uid, batch)) if v}
     return [str(v) for v in database["characters"].distinct("id", {"id": {"$in": sorted(named - ids)}})]
 
 
@@ -203,7 +214,7 @@ async def _delete_files(uid: str, ids: set[str], cards: list[str]) -> int:
         for prefix in ("", world_collection_prefix(uid)):
             for name, field in _FILE_FIELDS.items():
                 for batch in _batches(ids):
-                    query = {"$and": [_linked(batch), {"character_id": {"$nin": cards}}]}
+                    query = {"$and": [_linked(uid, batch), {"character_id": {"$nin": cards}}]}
                     found |= {str(v) for v in database[f"{prefix}{name}"].distinct(field, query) if v}
         # A card's avatar is the key of the image it was chosen from.
         kept = database["characters"].distinct("avatar_url", {"avatar_url": {"$in": sorted(found)}})
@@ -222,6 +233,12 @@ async def _delete_vectors(uid: str, ids: set[str]) -> int:
     client = get_qdrant_client().get_client()
     own = f"world_{UUID(uid).hex[:12]}"
     deleted = 0
+    here = Filter(
+        should=[
+            FieldCondition(key="universe_id", match=MatchValue(value=uid)),
+            IsEmptyCondition(is_empty=PayloadField(key="universe_id")),
+        ]
+    )
     for description in (await client.get_collections()).collections:
         # Already the stored name; without this it would be translated again.
         name = PhysicalName(description.name)
@@ -231,12 +248,11 @@ async def _delete_vectors(uid: str, ids: set[str]) -> int:
         if name.split("__", 1)[0] in _LIBRARY_VECTORS:
             continue
         for batch in _batches(ids):
-            match = Filter(
-                should=[
-                    FieldCondition(key=field, match=MatchAny(any=batch))
-                    for field in ("universe_id", "story_id", "scene_id", "entity_id")
-                ]
-            )
+            links = [
+                FieldCondition(key=field, match=MatchAny(any=batch))
+                for field in ("universe_id", "story_id", "scene_id", "entity_id")
+            ]
+            match = Filter(must=[here, Filter(should=list(links))])
             count = (await client.count(name, count_filter=match, exact=True)).count
             if count:
                 await client.delete(name, points_selector=match, wait=True)
@@ -257,7 +273,7 @@ def _delete_documents(uid: str, ids: set[str], cards: list[str]) -> int:
     names = [n for n in _shared_collections(database) if n not in LIBRARY_COLLECTIONS]
     for name in sorted(names, key=lambda n: n in _ROOTS):
         for batch in _batches(ids):
-            query = _linked(batch)
+            query = _linked(uid, batch)
             if name in _CARD_IMAGES and cards:
                 card_images = {"$and": [query, {"character_id": {"$in": cards}}]}
                 database[name].update_many(

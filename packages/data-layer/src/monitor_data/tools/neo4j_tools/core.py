@@ -632,10 +632,12 @@ def neo4j_update_universe(universe_id: UUID, params: UniverseUpdate) -> Universe
 
 
 # What exists because of a universe: what carries its id, its stories and what
-# hangs from them, and what is attached to it without carrying its id.
+# hangs from them, and what is attached to it without carrying its id. Never a
+# node that carries another universe's.
 _WORLD_NODES = """
         MATCH (u:Universe {id: $id})
-        OPTIONAL MATCH (st:Story) WHERE st.universe_id = $id OR (u)-[:HAS_STORY]->(st)
+        OPTIONAL MATCH (st:Story)
+        WHERE st.universe_id = $id OR (st.universe_id IS NULL AND (u)-[:HAS_STORY]->(st))
         WITH u, collect(DISTINCT st) AS stories
         WITH u, stories, [s IN stories | s.id] AS story_ids
         OPTIONAL MATCH (own) WHERE own.universe_id = $id OR own.story_id IN story_ids
@@ -643,10 +645,12 @@ _WORLD_NODES = """
         OPTIONAL MATCH (u)-[:HAS_SOURCE|HAS_AXIOM|HAS_STORY|HAS_ENTITY|HAS_FACT|HAS_EVENT|IN_UNIVERSE]-(near)
         WITH u, stories, owned, collect(DISTINCT near) AS attached
         OPTIONAL MATCH (st)-[:HAS_SCENE|HAS_THREAD|HAS_PARTY]->(part) WHERE st IN stories
-        WITH u, stories + owned + attached + collect(DISTINCT part) AS found
+        WITH u, stories, owned, attached, collect(DISTINCT part) AS parts
+        WITH u, stories + owned + attached + parts AS found
         UNWIND found + [u] AS n
         WITH DISTINCT u, n
-        WHERE n = u OR NOT (n:Universe OR n:Multiverse OR n:Omniverse)
+        WHERE n = u OR (coalesce(n.universe_id, $id) = $id
+                        AND NOT (n:Universe OR n:Multiverse OR n:Omniverse))
 """
 
 

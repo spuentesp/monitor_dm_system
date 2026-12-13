@@ -50,6 +50,7 @@ class World:
             "resolutions": {"scene_id": self.scene},
             "roleplay_errors": {"conversation_id": self.conversation},
             "proposed_changes": {"proposal_id": self.proposal, "content": {"universe_id": self.uid}},
+            "merge_proposals": {"content": {"conversation_id": self.conversation}},
             "canon_verdicts": {"proposal_id": self.proposal},
             "change_log": {"subject_id": self.npc},
             "prompt_collections": {"collection_id": self.prompts, "universe_id": self.uid},
@@ -152,6 +153,27 @@ async def test_nothing_of_the_world_is_left_and_the_other_world_is_whole(stores)
     assert f"world_{stays.short}" in names
     counts = {name: (await qdrant.count(name)).count for name in VECTORS}
     assert counts == {name: 2 if name.startswith("snippets") else 1 for name in VECTORS}
+
+
+async def test_what_is_in_another_world_stays_even_if_it_links_here(stores) -> None:
+    """Another user's record can name this world's ids; it is not ours to delete."""
+    mongo, _, qdrant, add = stores
+    gone, other = await add(), await add()
+    db = mongo["monitor"]
+    db["scenes"].insert_one({"scene_id": "theirs", "universe_id": other.uid, "story_id": gone.story})
+    db["chat_messages"].insert_one({"session_id": "x", "scene_id": "theirs"})
+    db["proposed_changes"].insert_one(
+        {"proposal_id": "theirs", "scene_id": gone.scene, "content": {"universe_id": other.uid}}
+    )
+    payload = {"universe_id": other.uid, "entity_id": gone.npc}
+    await qdrant.upsert("memories", [PointStruct(id=str(uuid4()), vector=[1.0, 0.0], payload=payload)])
+
+    await world_delete.delete_world_records(gone.uid)
+
+    assert db["scenes"].count_documents({"scene_id": "theirs"}) == 1
+    assert db["chat_messages"].count_documents({"scene_id": "theirs"}) == 1
+    assert db["proposed_changes"].count_documents({"proposal_id": "theirs"}) == 1
+    assert (await qdrant.count("memories")).count == 2
 
 
 async def test_a_character_card_keeps_its_portrait_but_not_its_links(stores) -> None:
