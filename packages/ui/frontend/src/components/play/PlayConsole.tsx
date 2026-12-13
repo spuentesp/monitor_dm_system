@@ -22,6 +22,7 @@ import { SessionList } from "./SessionList";
 import { SetupPanel, type SetupPayload } from "./SetupPanel";
 import { PlayHeader } from "./PlayHeader";
 import { PlaySidePanel, type AuditMeta, type SocialRead } from "./PlaySidePanel";
+import { AdminReplacedModelNotice } from "@/components/settings/ReplacedModelNotice";
 import { ConnectionBanner } from "./ConnectionBanner";
 import { TurnWaitBar } from "./TurnWaitBar";
 import { TurnControls } from "./TurnControls";
@@ -314,6 +315,7 @@ export default function PlayConsole() {
           />
 
           {activeSessionId && <ConnectionBanner status={socketStatus} />}
+          <AdminReplacedModelNotice />
 
           {!activeSessionId && !showSetup && (
             <div className="flex-1 flex flex-col items-center justify-center text-center space-y-4 px-4">

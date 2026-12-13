@@ -18,7 +18,6 @@ from typing import Any
 
 import litellm
 
-from monitor_data.config import settings
 from monitor_data.db.postgres import PostgresClient
 from monitor_data.llm.provider_semaphore import get_provider_semaphore_registry
 from monitor_data.usage import (
@@ -28,7 +27,8 @@ from monitor_data.usage import (
     tokens_from_response,
 )
 
-from .embedding_health import EmbeddingHealthChecker
+from .embedding_health import EmbeddingHealthChecker, EmbeddingHealthStatus, embedding_health_checker_for
+from .embedding_models import embedding_call_kwargs
 from .errors import EmbedderProviderError
 from .pairs import ModelPair
 
@@ -41,36 +41,6 @@ async def _account_embedding(resp: Any, inputs: list[str]) -> None:
 
 
 logger = logging.getLogger(__name__)
-
-
-# Module-level cache: a process always uses one (pair, pg) combination —
-# we avoid re-probing on every embed call. ``None`` until the first
-# checker is built lazily from the resolved pair + live creds.
-_health_checker: EmbeddingHealthChecker | None = None
-
-
-def _get_health_checker(pair: ModelPair, base_url: str) -> EmbeddingHealthChecker:
-    """Return a process-cached EmbeddingHealthChecker for the active pair.
-
-    The checker is built lazily on first use and reused across calls so
-    the per-process probe cost is one Ollama ``/api/show`` request plus
-    one ``litellm.aembedding`` probe per ``cache_ttl_seconds`` window.
-    """
-    global _health_checker
-    if _health_checker is None:
-        _health_checker = EmbeddingHealthChecker(
-            model=pair.embedding_model,
-            provider=pair.embedding_provider,
-            base_url=base_url,
-            expected_dim=settings.embedding_dimension,
-        )
-    return _health_checker
-
-
-def reset_embedding_health_checker() -> None:
-    """Drop the cached checker (test seams; pair flips)."""
-    global _health_checker
-    _health_checker = None
 
 
 class Embedder:
@@ -102,6 +72,9 @@ class Embedder:
             return self._pg
         return PostgresClient()
 
+    def _is_pair_model(self, row: dict[str, Any]) -> bool:
+        return (row.get("provider"), row.get("model")) == (self._pair.embedding_provider, self._pair.embedding_model)
+
     async def _live_creds(self) -> tuple[str, str]:
         """Read the api_key + base_url for the pair's embedding role
         from the live ``llm_providers`` row.
@@ -112,6 +85,11 @@ class Embedder:
         client = await self._client()
         try:
             row = await client.provider_get_by_role("embedding")
+            if row is not None and not self._is_pair_model(row):
+                # The pair's model is the one registered for the chat model,
+                # which need not be the default embedding row.
+                rows = await client.provider_list_by_role("embedding")
+                row = next((r for r in rows if self._is_pair_model(r)), row)
         finally:
             if self._pg is None:
                 await client.close()
@@ -139,21 +117,13 @@ class Embedder:
 
     async def _build_kwargs(self, inputs: list[str]) -> dict[str, Any]:
         api_key, base_url = await self._live_creds()
-        # litellm needs a `<provider>/<model>` qualified model name when the
-        # endpoint is not OpenAI/Anthropic.  The pair only stores the bare
-        # model, so prepend the ollama prefix here when the live provider
-        # is ollama.
-        model_name = self._pair.embedding_model
-        if self._pair.embedding_provider == "ollama" and "/" not in model_name:
-            model_name = f"ollama/{model_name}"
-        kwargs: dict[str, Any] = {
-            "model": model_name,
-            "input": inputs,
-        }
-        if api_key:
-            kwargs["api_key"] = api_key
-        if base_url:
-            kwargs["api_base"] = base_url
+        kwargs = embedding_call_kwargs(
+            provider=self._pair.embedding_provider,
+            model=self._pair.embedding_model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        kwargs["input"] = inputs
         return kwargs
 
     async def embed(self, text: str) -> list[float]:
@@ -212,13 +182,36 @@ class Embedder:
         """
         if not self._preflight_enabled:
             return
-        try:
-            api_key, base_url = await self._live_creds()
-        except EmbedderProviderError:
-            # Pair/credential drift is already specific — don't mask it.
-            raise
-        checker = _get_health_checker(self._pair, base_url)
-        await checker.assert_live()
+        await (await self._health_checker()).assert_live()
+
+    async def _health_checker(self) -> EmbeddingHealthChecker:
+        api_key, base_url = await self._live_creds()
+        return embedding_health_checker_for(self._pair, base_url=base_url, api_key=api_key)
+
+    async def health(self, *, force: bool = False) -> EmbeddingHealthStatus:
+        """Whether the pair's embedding model answers, from cache unless ``force``."""
+        return await (await self._health_checker()).verify(force=force)
 
 
-__all__ = ["Embedder"]
+async def measure_embedding_dimension(row: dict[str, Any]) -> int:
+    """Embed one word with the model in ``row`` and return the vector length."""
+    kwargs = embedding_call_kwargs(
+        provider=str(row["provider"]),
+        model=str(row["model"]),
+        api_key=row.get("api_key") or "",
+        base_url=row.get("base_url") or "",
+    )
+    try:
+        resp = await litellm.aembedding(input=["dimension"], **kwargs)
+    except Exception as exc:
+        raise EmbedderProviderError(
+            f"could not measure the vector dimension of embedding model {row['model']!r} ({row['provider']}): {exc}"
+        ) from exc
+    data = resp.data or []
+    vector = data[0].get("embedding") if data else None
+    if not vector:
+        raise EmbedderProviderError(f"embedding model {row['model']!r} returned an empty vector.")
+    return len(vector)
+
+
+__all__ = ["Embedder", "measure_embedding_dimension"]

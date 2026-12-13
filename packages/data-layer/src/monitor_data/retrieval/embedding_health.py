@@ -22,13 +22,20 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any
 
 import httpx
 
+from monitor_data.schemas.llm_config import LLMProviderType
+
+from .embedding_models import embedding_call_kwargs
 from .errors import EmbeddingModelMissingError
+from .pairs import ModelPair
 
 logger = logging.getLogger(__name__)
+
+# Providers without a model registry to ask: the embedding call is the probe.
+# ``zai`` is how ``monitor init`` stores Z.AI.
+_CLOUD_PROVIDERS = frozenset({p.value for p in LLMProviderType if p is not LLMProviderType.OLLAMA} | {"zai"})
 
 
 @dataclass
@@ -51,8 +58,7 @@ class EmbeddingHealthChecker:
       1. provider reachability + model name registry check
          (Ollama ``/api/show``, or a best-effort 404 check for non-Ollama)
       2. a single embedding call to confirm the model actually responds
-         and the resulting vector dimension matches
-         ``settings.embedding_dimension``.
+         and the resulting vector dimension matches the one registered for it.
 
     Cached for ``cache_ttl_seconds``; ``force=True`` bypasses cache.
     """
@@ -64,6 +70,7 @@ class EmbeddingHealthChecker:
         provider: str,
         base_url: str,
         expected_dim: int,
+        api_key: str = "",
         cache_ttl_seconds: float = 300.0,
         timeout: float = 10.0,
     ) -> None:
@@ -71,6 +78,7 @@ class EmbeddingHealthChecker:
         self._provider = provider
         self._base_url = (base_url or "").rstrip("/")
         self._expected_dim = expected_dim
+        self._api_key = api_key
         self._cache_ttl = cache_ttl_seconds
         self._timeout = timeout
         self._lock = asyncio.Lock()
@@ -134,7 +142,7 @@ class EmbeddingHealthChecker:
                     base_url=self._base_url,
                     detail=detail,
                 )
-        elif self._provider in {"openai", "anthropic", "minimax", "zai"}:
+        elif self._provider in _CLOUD_PROVIDERS:
             # Cloud providers do not expose a registry; we can only probe
             # via an actual embed call below. Call out the unknown in the
             # status detail for diagnostics.
@@ -149,7 +157,7 @@ class EmbeddingHealthChecker:
             )
 
         # Stage 2: actual embed call to verify the model responds AND that
-        # the resulting vector dim matches settings.embedding_dimension.
+        # the resulting vector dim matches the registered one.
         dim, detail = await self._probe_embed()
         if dim is None:
             return EmbeddingHealthStatus(
@@ -165,9 +173,7 @@ class EmbeddingHealthChecker:
                 model=self._model,
                 provider=self._provider,
                 base_url=self._base_url,
-                detail=(
-                    f"vector dim mismatch: model returned {dim}, settings.embedding_dimension={self._expected_dim}"
-                ),
+                detail=(f"vector dim mismatch: model returned {dim}, registered dimension is {self._expected_dim}"),
             )
 
         return EmbeddingHealthStatus(
@@ -205,14 +211,10 @@ class EmbeddingHealthChecker:
         """
         import litellm  # local import keeps the module import-light
 
-        # Mirror the embedder's ollama-prefix convention.
-        model_name = self._model
-        if self._provider == "ollama" and "/" not in model_name:
-            model_name = f"ollama/{model_name}"
-
-        kwargs: dict[str, Any] = {"model": model_name, "input": ["health probe"]}
-        if self._base_url:
-            kwargs["api_base"] = self._base_url
+        kwargs = embedding_call_kwargs(
+            provider=self._provider, model=self._model, api_key=self._api_key, base_url=self._base_url
+        )
+        kwargs["input"] = ["health probe"]
         try:
             from monitor_data.usage import (
                 enforce_owner_quota_async,
@@ -240,35 +242,41 @@ __all__ = [
     "EmbeddingHealthChecker",
     "EmbeddingHealthStatus",
     "EmbeddingModelMissingError",
+    "embedding_health_checker_for",
     "get_embedding_health_checker",
     "reset_embedding_health_checker",
 ]
 
 
-# Module-level singleton for ``/healthz`` cheap read. The Embedder's own
-# singleton (in ``embedder.py``) is built lazily from the resolved pair;
-# this one is built lazily from settings and is the one ``check_llm_providers``
-# reads from.
-_singleton: EmbeddingHealthChecker | None = None
+# One checker per process, for the active pair. The Embedder builds it and
+# ``/healthz`` reads its last result, so both report on the same model.
+_checker: tuple[tuple[str, str, int, str, str], EmbeddingHealthChecker] | None = None
 
 
-def get_embedding_health_checker() -> EmbeddingHealthChecker:
-    """Return the process-level EmbeddingHealthChecker built from settings."""
-    global _singleton
-    if _singleton is None:
-        from monitor_data.config import get_settings
-
-        settings = get_settings()
-        _singleton = EmbeddingHealthChecker(
-            model=settings.embedding_model,
-            provider=getattr(settings, "embedding_provider", "ollama") or "ollama",
-            base_url=getattr(settings, "embedding_base_url", "") or "",
-            expected_dim=settings.embedding_dimension,
+def embedding_health_checker_for(pair: ModelPair, *, base_url: str, api_key: str) -> EmbeddingHealthChecker:
+    """The checker for the pair's embedding model, rebuilt when that changes."""
+    global _checker
+    key = (pair.embedding_provider, pair.embedding_model, pair.embedding_dimension, base_url, api_key)
+    if _checker is None or _checker[0] != key:
+        _checker = (
+            key,
+            EmbeddingHealthChecker(
+                model=pair.embedding_model,
+                provider=pair.embedding_provider,
+                base_url=base_url,
+                api_key=api_key,
+                expected_dim=pair.embedding_dimension,
+            ),
         )
-    return _singleton
+    return _checker[1]
+
+
+def get_embedding_health_checker() -> EmbeddingHealthChecker | None:
+    """The active pair's checker, or None if nothing has been embedded yet."""
+    return _checker[1] if _checker else None
 
 
 def reset_embedding_health_checker() -> None:
-    """Drop the cached singleton (test seams)."""
-    global _singleton
-    _singleton = None
+    """Drop the cached checker (test seams; pair flips)."""
+    global _checker
+    _checker = None

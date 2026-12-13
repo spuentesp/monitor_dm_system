@@ -128,7 +128,6 @@ the same `story_id` and `universe_id`.
 # Bring up the infra + source env as usual.
 set -a; source .env; set +a
 export MONITOR_PLAYTEST_MODEL=ollama/qwen2.5:latest
-export RETRIEVAL_EMBEDDING_MODEL=ollama/nomic-embed-text
 
 # Hermetic smoke test (no LLM called — scripted player).
 python scripts/e2e_full_loop.py --mock-llm --system dis --scenario dis_salvage --turns 3

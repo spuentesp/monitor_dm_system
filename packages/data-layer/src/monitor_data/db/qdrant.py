@@ -34,6 +34,13 @@ from tenacity import retry
 
 from monitor_data.config import settings
 from monitor_data.db._utils import DB_RETRY, run_sync
+from monitor_data.db.embedding_index import (
+    PhysicalName,
+    RoutedQdrantClient,
+    active_embedding,
+    physical_collection,
+    reset_embedding_index_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,21 +49,21 @@ logger = logging.getLogger(__name__)
 # Collection configuration
 # ---------------------------------------------------------------------------
 
-DEFAULT_VECTOR_SIZE = settings.embedding_dimension  # configurable via EMBEDDING_DIMENSION
-
+# The vector size is not here: it belongs to the embedding model, and each model
+# has its own physical collection (see ``embedding_index``).
 COLLECTION_CONFIGS: dict[str, dict[str, Any]] = {
     # Narrative scene content (summaries + turn text)
-    "scenes": {"vector_size": DEFAULT_VECTOR_SIZE, "distance": Distance.COSINE},
+    "scenes": {"distance": Distance.COSINE},
     # Character and agent episodic memories
-    "memories": {"vector_size": DEFAULT_VECTOR_SIZE, "distance": Distance.COSINE},
+    "memories": {"distance": Distance.COSINE},
     # Ingested document chunks (source text passages)
-    "snippets": {"vector_size": DEFAULT_VECTOR_SIZE, "distance": Distance.COSINE},
+    "snippets": {"distance": Distance.COSINE},
     # Entity descriptions for semantic NPC/location/faction discovery
     #   Payload: entity_id, universe_id, name, entity_type, state_tags, detail_level
-    "entities": {"vector_size": DEFAULT_VECTOR_SIZE, "distance": Distance.COSINE},
+    "entities": {"distance": Distance.COSINE},
     # Rules, axioms, game terms, lore events — structured world knowledge
     #   Payload: source_id, universe_id, type (axiom|lore_event|term), ref_id, title
-    "knowledge": {"vector_size": DEFAULT_VECTOR_SIZE, "distance": Distance.COSINE},
+    "knowledge": {"distance": Distance.COSINE},
 }
 
 PAYLOAD_INDEX_CONFIGS: dict[str, dict[str, Any]] = {
@@ -232,8 +239,8 @@ class QdrantClient:
 
     def _build_async_client(self) -> QdrantAsyncClientLib:
         if self._path:
-            return QdrantAsyncClientLib(path=self._path)
-        return QdrantAsyncClientLib(
+            return RoutedQdrantClient(path=self._path)
+        return RoutedQdrantClient(
             url=self._url,
             api_key=self._api_key,
             prefer_grpc=True,
@@ -300,37 +307,42 @@ class QdrantClient:
         Creates it if absent and also backfills the payload indexes needed for
         fast filtered retrieval on existing collections.
         """
-        if collection_name in self._collections_initialized:
-            return
-
         if collection_name not in COLLECTION_CONFIGS:
             raise ValueError(f"Unknown collection '{collection_name}'. Valid: {', '.join(COLLECTION_CONFIGS)}")
 
         client = self.get_client()
+        physical = await physical_collection(collection_name, client)
+        if physical in self._collections_initialized:
+            return
 
         try:
-            await client.get_collection(collection_name)
+            await client.get_collection(physical)
         except Exception:  # noqa: BLE001  # reason: falls back to `COLLECTION_CONFIGS[collection_name]` on failure (in ensure_collection)
             config = COLLECTION_CONFIGS[collection_name]
             await client.create_collection(
-                collection_name=collection_name,
+                collection_name=physical,
                 vectors_config=VectorParams(
-                    size=int(config["vector_size"]),
+                    size=(await active_embedding()).dimension,
                     distance=config["distance"],
                 ),
             )
 
-        await self._ensure_payload_indexes(collection_name)
-        self._collections_initialized.add(collection_name)
+        await self._ensure_payload_indexes(collection_name, physical)
+        self._collections_initialized.add(physical)
 
-    async def _ensure_payload_indexes(self, collection_name: str) -> None:
-        """Create payload indexes for the fields most often used in filters."""
+    async def _ensure_payload_indexes(self, collection_name: str, physical: PhysicalName | None = None) -> None:
+        """Create payload indexes for the fields most often used in filters.
+
+        ``collection_name`` selects the fields; ``physical`` is the collection
+        they are created on, when it differs.
+        """
         client = self.get_client()
+        target = physical or collection_name
 
         if collection_name == "snippets":
             try:
                 await client.create_payload_index(
-                    collection_name=collection_name,
+                    collection_name=target,
                     field_name="text",
                     field_schema=TextIndexParams(
                         type="text",
@@ -346,7 +358,7 @@ class QdrantClient:
         for field_name, field_schema in PAYLOAD_INDEX_CONFIGS.get(collection_name, {}).items():
             try:
                 await client.create_payload_index(
-                    collection_name=collection_name,
+                    collection_name=target,
                     field_name=field_name,
                     field_schema=field_schema,
                 )
@@ -384,6 +396,7 @@ def get_qdrant_client() -> QdrantClient:
 def reset_qdrant_client() -> None:
     """Close and discard the singleton.  Used in tests for clean state."""
     global _qdrant_client_instance
+    reset_embedding_index_cache()
     with _qdrant_lock:
         if _qdrant_client_instance is not None:
             run_sync(_qdrant_client_instance.close())

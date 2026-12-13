@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import types
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -62,13 +61,9 @@ def _run_seed(conn: _Conn) -> None:
     assert spec.loader is not None
     spec.loader.exec_module(module)
 
-    checker = MagicMock()
-    checker.return_value.verify = AsyncMock(
-        return_value=types.SimpleNamespace(healthy=True, detail="ok", vector_dim=768)
-    )
     with (
         patch("asyncpg.connect", new=AsyncMock(return_value=conn)),
-        patch("monitor_data.retrieval.embedding_health.EmbeddingHealthChecker", checker),
+        patch("monitor_data.retrieval.embedder.measure_embedding_dimension", new=AsyncMock(return_value=768)),
     ):
         asyncio.run(module._seed("nomic-embed-text:latest", "http://localhost:11434"))
 
@@ -87,8 +82,20 @@ def test_seed_on_a_fresh_database_inserts_a_usable_default_row():
 
 @pytest.mark.parametrize("has_default", [False, True])
 def test_seed_on_existing_rows_leaves_exactly_one_default(has_default: bool):
-    conn = _Conn(existing=[{"id": "a", "model": "m", "provider": "p", "is_default": has_default}])
+    conn = _Conn(existing=[{"id": "a", "model": "m", "provider": "ollama", "is_default": has_default}])
     _run_seed(conn)
 
-    made_default = [a for s, a in conn.executed if "SET is_default=TRUE" in s]
-    assert made_default == ([] if has_default else [("a",)])
+    made_default = [a for s, a in conn.executed if "is_default=TRUE" in s]
+    assert [a[-1] for a in made_default] == ["a"]
+    assert [a for s, a in conn.executed if "is_default=FALSE" in s] == [("a",)]
+
+
+def test_seed_keeps_the_rows_of_other_embedding_models():
+    """It used to rewrite every embedding row into an Ollama row."""
+    conn = _Conn(
+        existing=[{"id": "g", "model": "gemini-embedding-001", "provider": "google_ai_studio", "is_default": True}]
+    )
+    _run_seed(conn)
+
+    assert any(s.startswith("INSERT INTO llm_providers") for s, _ in conn.executed)
+    assert not [s for s, a in conn.executed if "model=$1" in s or "g" in a]

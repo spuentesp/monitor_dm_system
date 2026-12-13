@@ -405,6 +405,16 @@ ALTER TABLE llm_providers
 ALTER TABLE llm_providers
     ADD COLUMN IF NOT EXISTS latency_ms INTEGER;
 
+-- Vector length of an embedding model (role='embedding'), measured on the
+-- model itself. NULL until it has been measured.
+ALTER TABLE llm_providers
+    ADD COLUMN IF NOT EXISTS embedding_dimension INTEGER CHECK (embedding_dimension > 0);
+
+-- The embedding model registered for a chat model. NULL means the default
+-- row with role='embedding'.
+ALTER TABLE llm_providers
+    ADD COLUMN IF NOT EXISTS embedding_provider_id TEXT REFERENCES llm_providers(id) ON DELETE RESTRICT;
+
 -- 2026-07-22 centralization: pair auto-sync flag.
 ALTER TABLE model_pairs
     ADD COLUMN IF NOT EXISTS auto_sync BOOLEAN NOT NULL DEFAULT TRUE;
@@ -867,8 +877,9 @@ class PostgresClient:
                 """
                 INSERT INTO llm_providers
                     (id, name, provider, model, api_key, base_url,
-                     model_params, role, status, latency_ms, is_default, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,now())
+                     model_params, role, status, latency_ms, is_default,
+                     embedding_dimension, embedding_provider_id, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,now())
                 ON CONFLICT (id) DO UPDATE SET
                     name         = EXCLUDED.name,
                     provider     = EXCLUDED.provider,
@@ -880,6 +891,16 @@ class PostgresClient:
                     status       = EXCLUDED.status,
                     latency_ms   = EXCLUDED.latency_ms,
                     is_default   = EXCLUDED.is_default,
+                    -- A caller that does not give the dimension keeps it, but
+                    -- only while the row is still the same model.
+                    embedding_dimension = COALESCE(
+                        EXCLUDED.embedding_dimension,
+                        CASE WHEN llm_providers.model = EXCLUDED.model
+                              AND llm_providers.provider = EXCLUDED.provider
+                             THEN llm_providers.embedding_dimension END),
+                    embedding_provider_id = CASE WHEN $14
+                        THEN EXCLUDED.embedding_provider_id
+                        ELSE llm_providers.embedding_provider_id END,
                     updated_at   = now()
                 """,
                 provider["id"],
@@ -893,6 +914,19 @@ class PostgresClient:
                 provider.get("status", "unconfigured"),
                 provider.get("latency_ms"),
                 bool(provider.get("is_default", False)),
+                provider.get("embedding_dimension"),
+                provider.get("embedding_provider_id"),
+                "embedding_provider_id" in provider,
+            )
+
+    async def provider_set_embedding_dimension(self, provider_id: str, dimension: int) -> None:
+        """Record the measured vector length of an embedding model."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE llm_providers SET embedding_dimension = $2, updated_at = now() WHERE id = $1",
+                provider_id,
+                dimension,
             )
 
     async def provider_delete(self, provider_id: str) -> None:

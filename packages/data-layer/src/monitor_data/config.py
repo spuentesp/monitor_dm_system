@@ -119,18 +119,7 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Embeddings (LiteLLM — provider-agnostic)
     # -------------------------------------------------------------------------
-    embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
-    embedding_provider: str = Field(default="ollama", alias="EMBEDDING_PROVIDER")
-    embedding_base_url: str | None = Field(
-        default=None,
-        alias="EMBEDDING_BASE_URL",
-        description="Override base URL for embedding requests (e.g. http://localhost:11434 for Ollama).",
-    )
-    embedding_dimension: int = Field(
-        default=1536,
-        alias="EMBEDDING_DIMENSION",
-        description="Vector dimension for the configured embedding model.",
-    )
+    # The embedding model is registered in ``llm_providers`` (role='embedding').
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
     # Additional provider keys used by LiteLLM are picked up automatically
     # via the standard env var names that each provider documents.

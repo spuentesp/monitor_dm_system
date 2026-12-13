@@ -165,6 +165,7 @@ def main() -> int:
         try:
             chat = await pg.provider_get_by_role(args.chat_role)
             embed = await pg.provider_get_by_role("embedding")
+            from monitor_data.retrieval.embedder import measure_embedding_dimension
             light = await pg.provider_get_by_role(args.hyde_role)
             if chat is None or embed is None or light is None:
                 print(
@@ -178,9 +179,7 @@ def main() -> int:
             args.chat_provider = chat["provider"]
             args.embedding_model = embed["model"]
             args.embedding_provider = embed["provider"]
-            embed_dim = embed.get("embedding_dimension") or 0
-            if embed_dim > 0:
-                args.embedding_dimension = int(embed_dim)
+            args.embedding_dimension = embed.get("embedding_dimension") or await measure_embedding_dimension(embed)
             args.hyde_model = light["model"]
             args.hyde_provider = light["provider"]
             args.rerank_model = light["model"]

@@ -139,17 +139,49 @@ async def test_derive_missing_light_default_raises():
 
 
 @pytest.mark.asyncio
-async def test_derive_falls_back_to_default_embedding_dimension():
-    """Defensive: if the embedding row has no dimension column, the
-    derivation falls back to the module's 768-dim default rather than
-    silently writing 0."""
+async def test_derive_measures_and_stores_an_unknown_dimension(monkeypatch):
+    """No assumed size: a wrong one would build an index the model cannot use."""
+    measure = AsyncMock(return_value=3072)
+    monkeypatch.setattr("monitor_data.retrieval.pair_sync.measure_embedding_dimension", measure)
+    embedding = {**_row("embedding", "gemini-embedding-001", "google_ai_studio"), "embedding_dimension": None}
+    pg = _make_pg(chat_row=_row("standard", "m", "p"), embedding_row=embedding, light_row=_row("light", "m", "p"))
+    pg.provider_set_embedding_dimension = AsyncMock()
+
+    pair = await derive_active_pair_from_defaults(pg)
+
+    assert pair.embedding_dimension == 3072
+    pg.provider_set_embedding_dimension.assert_awaited_once_with(embedding["id"], 3072)
+
+
+@pytest.mark.asyncio
+async def test_derive_uses_the_embedding_registered_for_the_chat_model():
+    registered = {**_row("embedding", "gemini-embedding-001", "google_ai_studio", False), "embedding_dimension": 3072}
     pg = _make_pg(
-        chat_row=_row("standard", "m", "p"),
-        embedding_row={**_row("embedding", "m", "p"), "embedding_dimension": None},
+        chat_row={**_row("standard", "gemini-2.5-flash", "google_ai_studio"), "embedding_provider_id": "emb-g"},
+        embedding_row=_row("embedding", "nomic-embed-text", "ollama"),
         light_row=_row("light", "m", "p"),
     )
+    pg.provider_get = AsyncMock(return_value=registered)
+
     pair = await derive_active_pair_from_defaults(pg)
-    assert pair.embedding_dimension == 768
+
+    pg.provider_get.assert_awaited_once_with("emb-g")
+    assert (pair.embedding_provider, pair.embedding_model) == ("google_ai_studio", "gemini-embedding-001")
+    assert pair.embedding_dimension == 3072
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row", [None, _row("light", "m", "p")])
+async def test_derive_refuses_a_registration_that_is_not_an_embedding(row):
+    """Falling back to the default here would silently search another index."""
+    pg = _make_pg(
+        chat_row={**_row("standard", "chat", "p"), "embedding_provider_id": "gone"},
+        embedding_row=_row("embedding", "nomic-embed-text", "ollama"),
+        light_row=_row("light", "m", "p"),
+    )
+    pg.provider_get = AsyncMock(return_value=row)
+    with pytest.raises(RuntimeError, match="'gone'"):
+        await derive_active_pair_from_defaults(pg)
 
 
 # ---------------------------------------------------------------------------

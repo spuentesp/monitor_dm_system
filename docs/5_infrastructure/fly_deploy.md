@@ -167,8 +167,8 @@ python /app/scripts/create_admin.py --email you@example.com --username operator
 
 # 2. Providers: sign in at https://monitor-dm-web.fly.dev as the admin, open
 #    /config and make sure every tier (light, standard, heavy, embedding) has
-#    a working provider row. Use the Test button. The embedding row must
-#    match EMBEDDING_MODEL / EMBEDDING_DIMENSION in backend/fly.toml.
+#    a working provider row. Use the Test button. There is no Ollama on Fly,
+#    so the embedding row needs a hosted model (e.g. text-embedding-3-small).
 
 # 3. Register the active model pair (the retrieval layer refuses to start without one).
 python /app/scripts/sync_pair_from_defaults.py --verbose

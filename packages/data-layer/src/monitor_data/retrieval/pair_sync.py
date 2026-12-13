@@ -16,9 +16,11 @@ auto) re-derives the pair to match.
 from __future__ import annotations
 
 from dataclasses import asdict
+from typing import Any
 
 from monitor_data.db.postgres import PostgresClient
 
+from .embedder import measure_embedding_dimension
 from .pairs import ModelPair
 
 # Default role mapping for the four pair components. The pair row's
@@ -28,11 +30,24 @@ _DEFAULT_CHAT_ROLE = "standard"
 _DEFAULT_LIGHT_ROLE = "light"
 
 
+async def _embedding_for(chat: dict[str, Any], pg: PostgresClient) -> dict[str, Any] | None:
+    """The embedding row registered for this chat model, else the default one."""
+    registered = chat.get("embedding_provider_id")
+    if not registered:
+        return await pg.provider_get_by_role("embedding")
+    row = await pg.provider_get(registered)
+    if row is None or row.get("role") != "embedding":
+        raise RuntimeError(
+            f"chat model {chat['model']!r} is registered with embedding provider {registered!r}, "
+            "which is not an llm_providers row with role='embedding'."
+        )
+    return row
+
+
 async def derive_active_pair_from_defaults(
     pg: PostgresClient,
     *,
     name: str = "auto",
-    embedding_dimension_fallback: int = 768,
 ) -> ModelPair:
     """Build a :class:`ModelPair` from the live ``llm_providers``
     ``is_default=true`` rows. Idempotent — call it any time the defaults
@@ -42,9 +57,10 @@ async def derive_active_pair_from_defaults(
     row is available — that means the operator hasn't seeded the
     providers yet and we shouldn't fabricate one.
 
-    ``embedding_dimension_fallback`` is used only if the chosen
-    embedding row is missing the column (defensive — every real seed
-    path writes ``embedding_dimension``).
+    The embedding is the one registered for the chat model
+    (``llm_providers.embedding_provider_id``), or the default embedding row
+    when none is registered. Its dimension comes from its row; if it was never
+    measured, it is measured now and stored.
     """
     chat = await pg.provider_get_by_role(_DEFAULT_CHAT_ROLE)
     if chat is None:
@@ -53,7 +69,7 @@ async def derive_active_pair_from_defaults(
             "and is_default=true — seed a STANDARD provider first "
             "(see scripts/seed_minimax_provider.py)."
         )
-    embedding = await pg.provider_get_by_role("embedding")
+    embedding = await _embedding_for(chat, pg)
     if embedding is None:
         raise RuntimeError(
             "no llm_providers row with role='embedding' and is_default=true "
@@ -73,9 +89,10 @@ async def derive_active_pair_from_defaults(
             f"no llm_providers row with role={_DEFAULT_LIGHT_ROLE!r} and is_default=true — seed a LIGHT provider first."
         )
 
-    embed_dim = int(embedding.get("embedding_dimension") or embedding_dimension_fallback)
-    if embed_dim <= 0:
-        embed_dim = embedding_dimension_fallback
+    embed_dim = embedding.get("embedding_dimension")
+    if not embed_dim:
+        embed_dim = await measure_embedding_dimension(embedding)
+        await pg.provider_set_embedding_dimension(str(embedding["id"]), embed_dim)
 
     pair = ModelPair(
         name=name,
@@ -85,7 +102,7 @@ async def derive_active_pair_from_defaults(
         chat_role=_DEFAULT_CHAT_ROLE,
         embedding_model=str(embedding["model"]),
         embedding_provider=str(embedding["provider"]),
-        embedding_dimension=embed_dim,
+        embedding_dimension=int(embed_dim),
         hyde_model=str(hyde["model"]),
         hyde_provider=str(hyde["provider"]),
         hyde_role=_DEFAULT_LIGHT_ROLE,

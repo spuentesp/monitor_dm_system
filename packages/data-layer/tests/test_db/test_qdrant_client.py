@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from monitor_data.db.embedding_index import ActiveEmbedding, PhysicalName
 from monitor_data.db.qdrant import QdrantClient, get_qdrant_client, reset_qdrant_client
 
 # =============================================================================
@@ -21,6 +22,20 @@ from monitor_data.db.qdrant import QdrantClient, get_qdrant_client, reset_qdrant
 def clean_singleton():
     """Reset module singleton before each test."""
     reset_qdrant_client()
+
+
+@pytest.fixture
+def scenes_index(monkeypatch):
+    """``scenes`` resolves to the index of a 3072-dimension model."""
+
+    async def _active():
+        return ActiveEmbedding("google_ai_studio", "gemini-embedding-001", 3072)
+
+    async def _physical(logical, _client):
+        return PhysicalName(f"{logical}__gemini")
+
+    monkeypatch.setattr("monitor_data.db.qdrant.active_embedding", _active)
+    monkeypatch.setattr("monitor_data.db.qdrant.physical_collection", _physical)
 
 
 # =============================================================================
@@ -54,7 +69,7 @@ def test_init_defaults_to_localhost():
 @pytest.mark.asyncio
 async def test_connect_with_url():
     c = QdrantClient(url="http://qdrant:6333")
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib") as MockClient:
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient") as MockClient:
         instance = AsyncMock()
         MockClient.return_value = instance
         await c.connect()
@@ -65,7 +80,7 @@ async def test_connect_with_url():
 @pytest.mark.asyncio
 async def test_connect_with_path():
     c = QdrantClient(path="/tmp/qdrant")
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib") as MockClient:
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient") as MockClient:
         instance = AsyncMock()
         MockClient.return_value = instance
         await c.connect()
@@ -76,7 +91,7 @@ async def test_connect_with_path():
 @pytest.mark.asyncio
 async def test_connect_is_idempotent():
     c = QdrantClient(url="http://qdrant:6333")
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib") as MockClient:
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient") as MockClient:
         instance = AsyncMock()
         MockClient.return_value = instance
         await c.connect()
@@ -87,7 +102,7 @@ async def test_connect_is_idempotent():
 @pytest.mark.asyncio
 async def test_close():
     c = QdrantClient(url="http://qdrant:6333")
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib") as MockClient:
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient") as MockClient:
         instance = AsyncMock()
         MockClient.return_value = instance
         await c.connect()
@@ -115,7 +130,7 @@ def test_verify_connectivity_success():
 def test_get_client_auto_connects():
     c = QdrantClient(url="http://qdrant:6333")
     assert c._client is None
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib") as MockClient:
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient") as MockClient:
         instance = AsyncMock()
         MockClient.return_value = instance
         with patch("monitor_data.db.qdrant.run_sync") as mock_run_sync:
@@ -143,11 +158,11 @@ def test_get_client_returns_existing():
 
 
 @pytest.mark.asyncio
-async def test_ensure_collection_already_initialized():
+async def test_ensure_collection_already_initialized(scenes_index):
     c = QdrantClient(url="http://qdrant:6333")
     c._client = AsyncMock()
-    c._collections_initialized.add("scenes")
-    with patch("monitor_data.db.qdrant.QdrantAsyncClientLib"):
+    c._collections_initialized.add("scenes__gemini")
+    with patch("monitor_data.db.qdrant.RoutedQdrantClient"):
         await c.ensure_collection("scenes")
     c._client.get_collection.assert_not_awaited()
 
@@ -161,7 +176,7 @@ async def test_ensure_collection_unknown_raises():
 
 
 @pytest.mark.asyncio
-async def test_ensure_collection_creates_when_missing():
+async def test_ensure_collection_creates_when_missing(scenes_index):
     c = QdrantClient(url="http://qdrant:6333")
     mock_client = AsyncMock()
     mock_client.get_collection.side_effect = Exception("Collection not found")
@@ -169,15 +184,17 @@ async def test_ensure_collection_creates_when_missing():
     mock_client.create_payload_index = AsyncMock()
     c._client = mock_client
 
-    with patch("monitor_data.db.qdrant.VectorParams"):
-        await c.ensure_collection("scenes")
+    await c.ensure_collection("scenes")
 
     mock_client.create_collection.assert_awaited_once()
-    assert "scenes" in c._collections_initialized
+    created = mock_client.create_collection.await_args.kwargs
+    assert created["collection_name"] == "scenes__gemini"
+    assert created["vectors_config"].size == 3072
+    assert "scenes__gemini" in c._collections_initialized
 
 
 @pytest.mark.asyncio
-async def test_ensure_collection_uses_existing():
+async def test_ensure_collection_uses_existing(scenes_index):
     c = QdrantClient(url="http://qdrant:6333")
     mock_client = AsyncMock()
     mock_client.get_collection = AsyncMock()  # no exception = exists
@@ -187,7 +204,7 @@ async def test_ensure_collection_uses_existing():
     await c.ensure_collection("scenes")
     mock_client.create_collection.assert_not_awaited()
     mock_client.create_payload_index.assert_awaited()
-    assert "scenes" in c._collections_initialized
+    assert "scenes__gemini" in c._collections_initialized
 
 
 # =============================================================================

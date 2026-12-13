@@ -511,6 +511,7 @@ export const llmApi = {
       base_url: string;
       is_default: boolean;
       role: string;
+      embedding_provider_id: string;
     }>,
   ) =>
     req<LLMConnection>(`/llm/providers/${id}`, {

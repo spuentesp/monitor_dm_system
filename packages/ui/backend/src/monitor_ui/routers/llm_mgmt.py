@@ -26,10 +26,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from monitor_ui.auth import require_admin
 from monitor_ui.config import get_settings
 from monitor_data.db.postgres import (
+    PostgresClient,
     decrypt_provider_api_key,
     get_postgres_client,
     provider_key_encryption_enabled,
 )
+from monitor_data.schemas.llm_config import provider_api_key_from_env
 from pydantic import BaseModel
 
 log = structlog.get_logger()
@@ -71,6 +73,11 @@ def _invalidate_llm_cache() -> None:
         from monitor_agents.dspy_runtime import clear_bg_registry_cache
 
         clear_bg_registry_cache()
+    # The active embedding and its vector index follow the provider rows.
+    with suppress(Exception):
+        from monitor_data.retrieval import reset_retrieval_service
+
+        reset_retrieval_service()
 
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -91,6 +98,12 @@ class LLMProvider(BaseModel):
     latency_ms: float | None = None
     is_default: bool = False
     role: str = "standard"
+    # Chat rows: the embedding provider registered for this model.
+    embedding_provider_id: str | None = None
+    # Embedding rows: the measured vector length.
+    embedding_dimension: int | None = None
+    # Default chat rows that are not in use: the "name (model)" answering instead.
+    replaced_by: str | None = None
 
 
 class LLMProviderCreate(BaseModel):
@@ -101,6 +114,7 @@ class LLMProviderCreate(BaseModel):
     base_url: str | None = None
     is_default: bool = False
     role: str = "standard"
+    embedding_provider_id: str | None = None
 
 
 class LLMProviderUpdate(BaseModel):
@@ -110,6 +124,8 @@ class LLMProviderUpdate(BaseModel):
     base_url: str | None = None
     is_default: bool | None = None
     role: str | None = None
+    # "" goes back to the default embedding provider.
+    embedding_provider_id: str | None = None
 
 
 class TestResult(BaseModel):
@@ -296,7 +312,51 @@ def _to_response(p: dict) -> LLMProvider:  # type: ignore
         latency_ms=p.get("latency_ms"),
         is_default=p.get("is_default", False),
         role=p.get("role", "standard"),
+        embedding_provider_id=p.get("embedding_provider_id"),
+        embedding_dimension=p.get("embedding_dimension"),
     )
+
+
+def _replaced_defaults(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Default chat providers another model answers for: ``{id: "name (model)"}``."""
+    from monitor_agents.llm_registry import LLMRegistry
+
+    try:
+        stand_ins = LLMRegistry.stand_ins(rows)
+    except ValueError:  # a row with an unknown provider type or role must still be listed
+        log.warning("could not work out which models answer", exc_info=True)
+        return {}
+    return {provider_id: f"{row['name']} ({row['model']})" for provider_id, row in stand_ins.items()}
+
+
+async def _require_embedding_provider(postgres: PostgresClient, provider_id: str | None) -> None:
+    """422 unless ``provider_id`` is empty or names an embedding provider."""
+    if not provider_id:
+        return
+    row = await postgres.provider_get(provider_id)
+    if not row or row.get("role") != "embedding":
+        raise HTTPException(status_code=422, detail="embedding_provider_id must be a provider with role 'embedding'")
+
+
+async def _measured_dimension(row: dict[str, Any]) -> int | None:
+    """Vector length of an embedding row, or None if its model does not answer.
+
+    A row can be saved before its model is reachable; the dimension is then
+    measured when the model is first used.
+    """
+    from monitor_data.retrieval.embedder import measure_embedding_dimension
+    from monitor_data.retrieval.errors import EmbedderProviderError
+
+    try:
+        return await measure_embedding_dimension(row)
+    except EmbedderProviderError as exc:
+        log.warning("embedding_dimension_not_measured", provider=row["provider"], model=row["model"], error=str(exc))
+        return None
+
+
+async def _registered_with(postgres: PostgresClient, embedding_id: str) -> list[str]:
+    """Names of the chat providers that use this embedding provider."""
+    return [r["name"] for r in await postgres.providers_list() if r.get("embedding_provider_id") == embedding_id]
 
 
 # ---------------------------------------------------------------------------
@@ -649,12 +709,14 @@ async def list_providers() -> list[LLMProvider]:
     await _maybe_seed_from_env()
     postgres = get_postgres_client()
     rows = await postgres.providers_list()
-    return [_to_response(r) for r in rows]
+    replaced = _replaced_defaults(rows)
+    return [_to_response(r).model_copy(update={"replaced_by": replaced.get(r["id"])}) for r in rows]
 
 
 @router.post("/providers", response_model=LLMProvider, status_code=201)
 async def add_provider(body: LLMProviderCreate) -> LLMProvider:
     postgres = get_postgres_client()
+    await _require_embedding_provider(postgres, body.embedding_provider_id)
     pid = str(uuid.uuid4())
     if body.is_default:
         # One default per tier: clear the flag only on rows of the same role.
@@ -672,8 +734,11 @@ async def add_provider(body: LLMProviderCreate) -> LLMProvider:
         "status": "unconfigured",
         "latency_ms": None,
         "is_default": body.is_default,
+        "embedding_provider_id": body.embedding_provider_id or None,
     }
     _require_encryption_for_key_save(new_provider["api_key"])
+    if body.role == "embedding":
+        new_provider["embedding_dimension"] = await _measured_dimension(new_provider)
     await postgres.provider_upsert(new_provider)
     _invalidate_llm_cache()
     return _to_response(new_provider)
@@ -691,7 +756,16 @@ async def update_provider(provider_id: str, body: LLMProviderUpdate) -> LLMProvi
     if not str(update.get("api_key") or "").strip():
         update.pop("api_key", None)
     _require_encryption_for_key_save(update.get("api_key"))
+    await _require_embedding_provider(postgres, update.get("embedding_provider_id"))
     merged = {**existing, **update}
+    merged["embedding_provider_id"] = merged.get("embedding_provider_id") or None
+    if existing.get("role") == "embedding" and merged["role"] != "embedding":
+        if users := await _registered_with(postgres, provider_id):
+            raise HTTPException(status_code=409, detail=f"Used as the embedding of: {', '.join(users)}")
+    if merged.get("role") == "embedding" and (
+        not existing.get("embedding_dimension") or merged["model"] != existing["model"]
+    ):
+        merged["embedding_dimension"] = await _measured_dimension(merged)
     if update.get("is_default"):
         # One default per tier (see add_provider); the role may change in this
         # same update, so clear within the role the row ends up in.
@@ -704,6 +778,8 @@ async def update_provider(provider_id: str, body: LLMProviderUpdate) -> LLMProvi
 @router.delete("/providers/{provider_id}", status_code=204)
 async def delete_provider(provider_id: str) -> None:
     postgres = get_postgres_client()
+    if users := await _registered_with(postgres, provider_id):
+        raise HTTPException(status_code=409, detail=f"Used as the embedding of: {', '.join(users)}")
     await postgres.provider_delete(provider_id)
     _invalidate_llm_cache()
 
@@ -741,6 +817,7 @@ async def duplicate_provider(provider_id: str, body: DuplicateProviderBody | Non
         "status": "unconfigured",
         "latency_ms": None,
         "is_default": False,
+        "embedding_provider_id": source.get("embedding_provider_id"),
     }
     _require_encryption_for_key_save(new_provider["api_key"])
     await postgres.provider_upsert(new_provider)
@@ -785,13 +862,26 @@ async def test_provider(provider_id: str) -> TestResult:
     if not p:
         raise HTTPException(status_code=404, detail="Provider not found")
 
-    api_key = p.get("api_key") or ""
     provider = p["provider"]
+    # The same key the game will use: the row's, or the one in the environment.
+    api_key = p.get("api_key") or provider_api_key_from_env(provider)
     model = p["model"]
     base_url = p.get("base_url") or ""
 
     t0 = time.monotonic()
     try:
+        if p.get("role") == "embedding":
+            # An embedding model does not chat; asking for a vector is the test.
+            from monitor_data.retrieval.embedder import measure_embedding_dimension
+
+            dimension = await measure_embedding_dimension(p)
+            latency = (time.monotonic() - t0) * 1000
+            await postgres.provider_upsert(
+                {**p, "status": "connected", "latency_ms": int(latency), "embedding_dimension": dimension}
+            )
+            _invalidate_llm_cache()
+            return TestResult(ok=True, latency_ms=latency, model_response=f"{dimension}-dimensional vector")
+
         if provider == "anthropic":
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.post(

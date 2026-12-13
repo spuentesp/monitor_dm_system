@@ -158,6 +158,33 @@ def test_list_providers_already_seeded(mock_postgres):
         assert response.status_code == 200
 
 
+def _two_chat_rows(default_status, **over):
+    base = {"api_key": "sk-x", "role": "standard", "base_url": None}
+    return [
+        {**base, "id": "a", "name": "Main", "provider": "openai", "model": "m1", "is_default": True}
+        | {"status": default_status},
+        {**base, "id": "b", "name": "Spare", "provider": "ollama", "model": "m2", "status": "connected"} | over,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (_two_chat_rows("unconfigured"), {"a": "Spare (m2)", "b": None}),
+        (_two_chat_rows("connected"), {"a": None, "b": None}),
+        # A row the registry cannot read must not break the list that lets you fix it.
+        (_two_chat_rows("unconfigured", provider="gone"), {"a": None, "b": None}),
+    ],
+)
+def test_list_providers_says_who_replaces_an_unused_default(mock_postgres, rows, expected):
+    llm_mgmt_module._seeded = True
+    mock_postgres.providers_list.return_value = rows
+    with patch("monitor_ui.routers.llm_mgmt.get_postgres_client", return_value=mock_postgres):
+        response = client.get("/providers")
+    assert response.status_code == 200
+    assert {r["id"]: r["replaced_by"] for r in response.json()} == expected
+
+
 def test_add_provider(mock_postgres):
     with patch("monitor_ui.routers.llm_mgmt.get_postgres_client", return_value=mock_postgres):
         response = client.post(
@@ -690,3 +717,96 @@ def test_update_to_default_clears_only_its_own_tier(mock_postgres):
     mock_postgres.unset_role_default.assert_awaited_once_with("light", except_id="provider-1")
     mock_postgres.provider_set_default.assert_not_called()
     assert mock_postgres.provider_upsert.await_args.args[0]["is_default"] is True
+
+
+# ---------------------------------------------------------------------------
+# Embedding registered per chat model (SYS-4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def provider_rows(mock_postgres):
+    """A chat row and an embedding row, read and written like the real table."""
+    base = {"provider": "google_ai_studio", "api_key": "", "base_url": None, "status": "connected", "is_default": True}
+    rows = {
+        "chat": {**base, "id": "chat", "name": "Gemini", "model": "gemini-2.5-flash", "role": "standard"},
+        "emb": {
+            **base,
+            "id": "emb",
+            "name": "Vectors",
+            "model": "gemini-embedding-001",
+            "role": "embedding",
+            "embedding_dimension": 3072,
+        },
+    }
+    mock_postgres.provider_get.side_effect = lambda pid: rows.get(pid)
+    mock_postgres.providers_list.side_effect = lambda: list(rows.values())
+    mock_postgres.provider_upsert.side_effect = lambda row: rows.__setitem__(row["id"], row)
+    with patch("monitor_ui.routers.llm_mgmt.get_postgres_client", return_value=mock_postgres):
+        yield rows
+
+
+def _measuring(result):
+    side = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
+    return patch("monitor_data.retrieval.embedder.measure_embedding_dimension", new=AsyncMock(**side))
+
+
+def test_register_and_clear_the_embedding_of_a_chat_model(provider_rows):
+    with patch("monitor_data.retrieval.reset_retrieval_service") as reset:
+        response = client.put("/providers/chat", json={"embedding_provider_id": "emb"})
+    assert response.json()["embedding_provider_id"] == "emb"
+    assert provider_rows["chat"]["embedding_provider_id"] == "emb"
+    # Without this the running process keeps using the previous model's index.
+    reset.assert_called_once()
+
+    response = client.put("/providers/chat", json={"embedding_provider_id": ""})
+    assert response.json()["embedding_provider_id"] is None
+
+
+@pytest.mark.parametrize("target", ["chat", "missing"])
+def test_only_an_embedding_provider_can_be_registered(provider_rows, target):
+    assert client.put("/providers/chat", json={"embedding_provider_id": target}).status_code == 422
+    body = {"name": "n", "provider": "openai", "model": "m", "embedding_provider_id": target}
+    assert client.post("/providers", json=body).status_code == 422
+
+
+def test_an_embedding_in_use_cannot_be_removed_or_change_role(provider_rows):
+    provider_rows["chat"]["embedding_provider_id"] = "emb"
+    response = client.delete("/providers/emb")
+    assert response.status_code == 409
+    assert "Gemini" in response.json()["detail"]
+    assert client.put("/providers/emb", json={"role": "light"}).status_code == 409
+
+
+def test_a_new_embedding_provider_is_measured(provider_rows):
+    body = {"name": "n", "provider": "openai", "model": "text-embedding-3-small", "role": "embedding"}
+    with _measuring(1536):
+        assert client.post("/providers", json=body).json()["embedding_dimension"] == 1536
+
+
+def test_changing_the_embedding_model_measures_it_again(provider_rows):
+    from monitor_data.retrieval.errors import EmbedderProviderError
+
+    with _measuring(768):
+        assert client.put("/providers/emb", json={"model": "small"}).json()["embedding_dimension"] == 768
+    # An unreachable model must not keep the previous model's size.
+    with _measuring(EmbedderProviderError("down")):
+        assert client.put("/providers/emb", json={"model": "other"}).json()["embedding_dimension"] is None
+
+
+def test_the_test_button_asks_an_embedding_model_for_a_vector(provider_rows):
+    with _measuring(3072):
+        result = client.post("/providers/emb/test").json()
+    assert result["ok"] is True
+    assert result["model_response"] == "3072-dimensional vector"
+
+
+def test_the_test_button_uses_the_key_from_the_environment(provider_rows, monkeypatch):
+    """It sent no key, so a provider the game could use never became connected,
+    and the game silently went to another provider."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "from-env")
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=MagicMock())) as post:
+        assert client.post("/providers/chat/test").json()["ok"] is True
+    assert post.await_args.kwargs["headers"]["x-goog-api-key"] == "from-env"
+    assert provider_rows["chat"]["status"] == "connected"
+    assert provider_rows["chat"]["api_key"] == ""

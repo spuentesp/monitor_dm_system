@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""Point the ``embedding`` provider row at the local Ollama nomic-embed-text.
+"""Register the local Ollama nomic-embed-text as the default embedding model.
 
-The data-layer embedding client resolves its provider from the PostgreSQL
-``llm_providers`` table (role='embedding') BEFORE falling back to the
-``EMBEDDING_MODEL`` env var. If a stale DB row points at a rate-limited
-cloud provider (e.g. Gemini free tier, 1000 embeds/day), the whole
-semantic-classifier stack stalls once the quota is hit — even though the
-``.env`` says ``EMBEDDING_PROVIDER=ollama``.
+Chat models use the embedding model registered for them
+(``llm_providers.embedding_provider_id``) or, without one, the default
+embedding row. This script creates or updates the Ollama row and makes it the
+default. Rows for other embedding models are kept.
 
-This script upserts the embedding row to the local Ollama model so
-embeddings are free, unlimited, and never rate-limited. nomic-embed-text
+This script upserts the local Ollama row so embeddings are free, unlimited, and never rate-limited. nomic-embed-text
 is a 137M model producing 768-dim vectors — as good as the cloud model
 for the nearest-class classification the GM tools do.
 
@@ -43,24 +40,25 @@ async def _seed(model: str, base_url: str, sync_pair: bool = False) -> None:
         host=host, port=port, user=user, password=password, database=database
     )
     try:
+        await conn.execute("ALTER TABLE llm_providers ADD COLUMN IF NOT EXISTS embedding_dimension INTEGER")
         existing = await conn.fetch(
             "SELECT id, model, provider, is_default FROM llm_providers WHERE role='embedding' ORDER BY created_at"
         )
-        if existing:
-            for row in existing:
-                await conn.execute(
-                    """
-                    UPDATE llm_providers
-                    SET model=$1, provider='ollama', base_url=$2, api_key='', updated_at=NOW()
-                    WHERE id=$3
-                    """,
-                    model, base_url, row["id"],
-                )
-                print(f"  updated embedding row {row['id']}: {row['model']} ({row['provider']}) -> {model} (ollama)")
-            # The model pair is derived from role defaults, so one row must be the default.
-            if not any(row["is_default"] for row in existing):
-                await conn.execute("UPDATE llm_providers SET is_default=TRUE WHERE id=$1", existing[0]["id"])
-                print(f"  made {existing[0]['id']} the embedding default")
+        # Only the Ollama row is ours. Other embedding rows are models that chat
+        # models may be registered with, so they stay as they are.
+        ours = next((row for row in existing if row["provider"] == "ollama"), None)
+        row_id = ours["id"] if ours else "ollama-embedding"
+        await conn.execute("UPDATE llm_providers SET is_default=FALSE WHERE role='embedding' AND id<>$1", row_id)
+        if ours:
+            await conn.execute(
+                """
+                UPDATE llm_providers
+                SET model=$1, base_url=$2, is_default=TRUE, embedding_dimension=NULL, updated_at=NOW()
+                WHERE id=$3
+                """,
+                model, base_url, row_id,
+            )
+            print(f"  updated embedding row {row_id}: {ours['model']} -> {model} (ollama), now the default")
         else:
             await conn.execute(
                 """
@@ -69,7 +67,7 @@ async def _seed(model: str, base_url: str, sync_pair: bool = False) -> None:
                 """,
                 model, base_url,
             )
-            print(f"  inserted embedding row: {model} (ollama)")
+            print(f"  inserted embedding row: {model} (ollama), now the default")
 
         # Probe the model BEFORE marking it 'connected'. The previous
         # behaviour wrote 'connected' on insert and the failure surfaced
@@ -79,40 +77,26 @@ async def _seed(model: str, base_url: str, sync_pair: bool = False) -> None:
         # terminal: 'model not pulled' vs. 'ollama unreachable' vs.
         # 'embedding dim mismatch'.
         sys.path.insert(0, "packages/data-layer/src")
-        from monitor_data.retrieval.embedding_health import EmbeddingHealthChecker
+        from monitor_data.retrieval.embedder import measure_embedding_dimension
 
-        checker = EmbeddingHealthChecker(
-            model=model,
-            provider="ollama",
-            base_url=base_url,
-            expected_dim=int(os.getenv("EMBEDDING_DIMENSION", "768")),
-        )
         try:
-            status = await checker.verify()
+            dimension = await measure_embedding_dimension(
+                {"provider": "ollama", "model": model, "base_url": base_url}
+            )
         except Exception as exc:  # noqa: BLE001
-            status = None
-            print(f"  ! health probe raised: {exc}")
-
-        if status is not None and status.healthy:
-            await conn.execute(
-                "UPDATE llm_providers SET status='connected', updated_at=NOW() "
-                "WHERE role='embedding'"
-            )
+            await conn.execute("UPDATE llm_providers SET status='error', updated_at=NOW() WHERE id=$1", row_id)
             print(
-                f"  health probe ok: {status.detail} "
-                f"(dim={status.vector_dim})"
-            )
-        else:
-            detail = status.detail if status else "probe raised"
-            await conn.execute(
-                "UPDATE llm_providers SET status='error', updated_at=NOW() "
-                "WHERE role='embedding'"
-            )
-            print(
-                f"  ! health probe FAILED: {detail}\n"
+                f"  ! probe FAILED: {exc}\n"
                 f"    The row was inserted/updated but marked 'error'. "
                 f"Run:\n      ollama pull {model}\n    Then re-run this script."
             )
+        else:
+            await conn.execute(
+                "UPDATE llm_providers SET status='connected', embedding_dimension=$1, updated_at=NOW() "
+                "WHERE id=$2",
+                dimension, row_id,
+            )
+            print(f"  probe ok: {dimension}-dimensional vectors")
 
         # Drop the retrieval-service singleton so the next call re-resolves
         # the active pair (and re-validates it against the llm_providers
