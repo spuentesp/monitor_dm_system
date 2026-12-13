@@ -481,6 +481,56 @@ async def test_duplicate_content_flagging(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_upload_belongs_to_its_owner_and_matches_only_their_books(monkeypatch):
+    """I-1/SYS-6: the same bytes uploaded by someone else used to hand over their source."""
+    pipeline = IngestionPipeline(agent_id="test-owner")
+    hash_lookups: list[object] = []
+    documents: list[dict] = []
+    jobs: list = []
+
+    monkeypatch.setattr("monitor_agents.ingestion.agent.get_minio_client", lambda: _FakeMinio())
+    monkeypatch.setattr("monitor_agents.ingestion.agent.mongodb_find_document_by_filename", lambda *_a, **_k: None)
+
+    def _by_hash(_content_hash, owner_id=None):
+        hash_lookups.append(owner_id)
+        return None
+
+    def _document(**kwargs):
+        documents.append(kwargs)
+        return uuid4()
+
+    def _job(params):
+        jobs.append(params)
+        return SimpleNamespace(job_id=uuid4())
+
+    monkeypatch.setattr("monitor_agents.ingestion.agent.mongodb_find_document_by_content_hash", _by_hash)
+    monkeypatch.setattr(pipeline, "_create_neo4j_source", lambda **_kwargs: uuid4())
+    monkeypatch.setattr(pipeline, "_create_document", _document)
+    monkeypatch.setattr("monitor_agents.ingestion.agent.mongodb_create_ingestion_job", _job)
+    monkeypatch.setattr("monitor_agents.ingestion.agent.mongodb_update_document", lambda *_a, **_k: None)
+    monkeypatch.setattr("monitor_agents.ingestion.agent.mongodb_update_ingestion_job", lambda *_a, **_k: None)
+
+    async def _stop(**_kwargs):
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(pipeline._indexer, "index", _stop)
+
+    with pytest.raises(RuntimeError, match="far enough"):
+        await pipeline.ingest_file(
+            file_bytes=b"same bytes",
+            filename="book.txt",
+            source_title="Book",
+            universe_id=uuid4(),
+            pack_name="Book",
+            owner_id="alice-id",
+        )
+
+    assert hash_lookups == ["alice-id"]
+    assert documents[0]["owner_id"] == "alice-id"
+    assert jobs[0].owner_id == "alice-id"
+
+
+@pytest.mark.asyncio
 async def test_embed_down_fails_gracefully(monkeypatch):
     """When the indexer fails (e.g., Qdrant down), job is correctly marked FAILED without empty vectors."""
     pipeline = IngestionPipeline(agent_id="test-embed-down")

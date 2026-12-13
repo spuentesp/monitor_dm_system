@@ -206,7 +206,7 @@ async def test_second_upload_is_queued_instead_of_rejected(monkeypatch):
         "mongodb_list_ingestion_jobs",
         lambda _filters: SimpleNamespace(jobs=[]),
     )
-    monkeypatch.setattr(ingest, "mongodb_list_documents", lambda: [])
+    monkeypatch.setattr(ingest, "mongodb_list_documents", lambda **_: [])
     jobs = await ingest.list_jobs(principal=LOCAL_PRINCIPAL)
     titles = [job["source_title"] for job in jobs]
 
@@ -266,7 +266,7 @@ async def test_list_jobs_surfaces_pending_placeholder_when_mutex_reserved(monkey
         "mongodb_list_ingestion_jobs",
         lambda _filters: SimpleNamespace(jobs=[]),
     )
-    monkeypatch.setattr(ingest, "mongodb_list_documents", lambda: [])
+    monkeypatch.setattr(ingest, "mongodb_list_documents", lambda **_: [])
 
     jobs = await ingest.list_jobs(principal=LOCAL_PRINCIPAL)
 
@@ -294,7 +294,7 @@ async def test_list_jobs_surfaces_saved_source_without_job(monkeypatch):
     monkeypatch.setattr(
         ingest,
         "mongodb_list_documents",
-        lambda: [
+        lambda **_: [
             SimpleNamespace(
                 source_id=source_id,
                 universe_id=universe_id,

@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from fastapi import Depends, HTTPException, Request, status
 
 from monitor_data.db.postgres import PostgresClient
+from monitor_data.schemas.base import IngestionStatus
 
 from monitor_ui.auth import Principal, get_current_user, get_postgres
 
@@ -349,39 +350,50 @@ async def require_ingestion_job_owner(db: PostgresClient, principal: Principal, 
     — they were already excluded from owner-scoped list filters; use
     ``mongodb_set_ingestion_job_owner`` to backfill. A foreign or missing
     job gets the generic 404.
+
+    A job flagged as a duplicate points at the document it matched, and before
+    2026-12-13 that could be another user's: such a job opens nothing.
     """
     if _is_local_mode(principal):
         return
-    from monitor_data.tools.mongodb_tools import mongodb_get_ingestion_job
+    from monitor_data.tools.mongodb_tools import mongodb_get_ingestion_job, mongodb_source_owner
 
     job = mongodb_get_ingestion_job(UUID(_uuid_or_404(job_id)))
     if job is None or getattr(job, "owner_id", None) != str(principal.user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if job.status == IngestionStatus.FLAGGED_DUPLICATE:
+        owner = await asyncio.to_thread(mongodb_source_owner, job.source_id)
+        if owner != str(principal.user_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
 
 
 async def require_ingest_source_owner(db: PostgresClient, principal: Principal, source_id: str) -> None:
-    """Ingest sources are job-backed or doc-backed and must belong to the caller.
+    """An ingest source belongs to the user who added it (``mongodb_source_owner``)."""
+    if _is_local_mode(principal):
+        return
+    from monitor_data.tools.mongodb_tools import mongodb_source_owner
 
-    Mirrors the strict creator check ``ingest._require_source_owner`` uses.
+    owner = await asyncio.to_thread(mongodb_source_owner, _uuid_or_404(source_id))
+    if owner != str(principal.user_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+
+
+async def require_system_source_readable(db: PostgresClient, principal: Principal, source_id: str) -> None:
+    """A rules source is a shared game system, or a pack that must be the caller's.
+
+    Play reads the id as a pack wherever one exists under it, whatever source
+    type the request declared, so the id alone decides.
     """
     if _is_local_mode(principal):
         return
-    from monitor_data.schemas.ingestion_jobs import IngestionJobFilter
-    from monitor_data.tools.mongodb_tools import mongodb_list_documents, mongodb_list_ingestion_jobs
+    from monitor_data.tools.mongodb_tools import mongodb_get_knowledge_pack
 
-    uid = _uuid_or_404(source_id)
-    res = await asyncio.to_thread(
-        mongodb_list_ingestion_jobs,
-        IngestionJobFilter(source_id=UUID(uid), limit=1, sort_order="desc"),
-    )
-    if res.jobs:
-        if getattr(res.jobs[0], "owner_id", None) != str(principal.user_id):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
-        return
-    docs = await asyncio.to_thread(mongodb_list_documents)
-    doc = next((d for d in docs if str(getattr(d, "source_id", None)) == uid), None)
-    if doc is None or getattr(doc, "owner_id", None) != str(principal.user_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    try:
+        uid = UUID(str(source_id))
+    except ValueError:
+        return  # built-in systems have plain names
+    if await asyncio.to_thread(mongodb_get_knowledge_pack, uid) is not None:
+        await require_pack_owner(db, principal, str(uid))
 
 
 async def require_pack_owner(db: PostgresClient, principal: Principal, pack_id: str) -> None:
@@ -805,6 +817,8 @@ _BODY_TOP_LEVEL_KEYS = (
     "conversation_id",
     "pack_ids",
     "scene_ids",
+    "source_id",
+    "source_ids",
     "authored_prompt_collection_id",
 )
 _BODY_ENTITY_KEYS = (
@@ -817,36 +831,35 @@ _BODY_ENTITY_KEYS = (
     "existing_entity_id",
 )
 _BODY_CHARACTER_KEYS = ("character_id", "character_ids", "persona_character_id", "scope_character_id")
-_BODY_MAX_DEPTH = 5
 _BODY_MAX_IDS = 500
 
 
 def _collect_body_ids(body: Any) -> dict[str, set[str]]:
-    """Every string id found under the watched keys, where each key is watched."""
+    """Every string id found under the watched keys, where each key is watched.
+
+    Nothing is ever skipped: stopping at a depth or a count let a caller pad a
+    body with their own ids and slip another user's id in behind them. A body
+    naming more distinct ids than can be checked is refused instead.
+    """
     found: dict[str, set[str]] = {}
-    count = 0
-
-    def add(key: str, value: Any) -> None:
-        nonlocal count
-        for v in value if isinstance(value, list) else [value]:
-            if isinstance(v, str) and v and count < _BODY_MAX_IDS:
-                found.setdefault(key, set()).add(v)
-                count += 1
-
-    def walk(node: Any, depth: int) -> None:
-        if depth > _BODY_MAX_DEPTH:
-            return
+    pending: list[tuple[Any, bool]] = [(body, True)]
+    while pending:
+        node, top = pending.pop()
         if isinstance(node, dict):
             for key, value in node.items():
-                if key in _BODY_ANY_DEPTH_KEYS or (depth == 0 and key in _BODY_TOP_LEVEL_KEYS):
-                    add(key, value)
-                else:
-                    walk(value, depth + 1)
+                if key in _BODY_ANY_DEPTH_KEYS or (top and key in _BODY_TOP_LEVEL_KEYS):
+                    ids = {v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v}
+                    if ids:
+                        found.setdefault(key, set()).update(ids)
+                if isinstance(value, (dict, list)):
+                    pending.append((value, False))
         elif isinstance(node, list):
-            for item in node:
-                walk(item, depth + 1)
-
-    walk(body, 0)
+            pending.extend((item, False) for item in node)
+    if sum(len(ids) for ids in found.values()) > _BODY_MAX_IDS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"A request can name at most {_BODY_MAX_IDS} resources",
+        )
     return found
 
 
@@ -872,6 +885,8 @@ async def _guard_body_ids(request: Request, db: PostgresClient, principal: Princ
         await require_story_owner(db, principal, _uuid_or_404(story_id))
     for scene_id in sorted(found.get("scene_id", set()) | found.get("scene_ids", set())):
         await require_scene_owner(db, principal, _uuid_or_404(scene_id))
+    for source_id in sorted(found.get("source_id", set()) | found.get("source_ids", set())):
+        await require_ingest_source_owner(db, principal, _uuid_or_404(source_id))
     for party_id in sorted(found.get("party_id", ())):
         await require_party_owner(db, principal, _uuid_or_404(party_id))
     for template_id in sorted(found.get("parent_template_id", ())):

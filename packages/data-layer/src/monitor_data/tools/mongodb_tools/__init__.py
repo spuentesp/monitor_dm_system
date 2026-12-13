@@ -100,6 +100,7 @@ from monitor_data.tools.mongodb_tools.documents import (
     mongodb_find_document_by_filename,
     mongodb_get_document,
     mongodb_list_documents,
+    mongodb_source_owner,
     mongodb_record_verdict,
     mongodb_update_document,
 )
@@ -685,6 +686,7 @@ __all__ = [
     "mongodb_create_document",
     "mongodb_get_document",
     "mongodb_list_documents",
+    "mongodb_source_owner",
     "mongodb_update_document",
     "mongodb_record_verdict",
     # NPC Profiles

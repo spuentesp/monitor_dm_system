@@ -61,6 +61,7 @@ from monitor_data.tools.mongodb_tools import (
     mongodb_get_document,
     mongodb_get_ingestion_job,
     mongodb_list_documents,
+    mongodb_source_owner,
     mongodb_list_ingestion_jobs,
 )
 from monitor_data.tools.mongodb_tools.ingestion_jobs import mongodb_set_ingestion_job_owner
@@ -115,20 +116,11 @@ async def _require_job_owner_by_id(principal: Principal, uid: UUID) -> None:
 
 
 async def _require_source_owner(principal: Principal, source_id: str) -> None:
-    """A source (job- or doc-backed) must belong to the caller, else 404."""
+    """A source must have been added by the caller, else 404."""
     if is_local_mode(principal):
         return
     uid = validate_uuid(source_id, "source_id")
-    res = await asyncio.to_thread(
-        mongodb_list_ingestion_jobs,
-        IngestionJobFilter(source_id=uid, limit=1, sort_order="desc"),
-    )
-    if res.jobs:
-        _check_job_owner(principal, res.jobs[0])
-        return
-    docs = await asyncio.to_thread(mongodb_list_documents)
-    doc = next((d for d in docs if str(d.source_id) == str(uid)), None)
-    if doc is None or doc.owner_id != str(principal.user_id):
+    if await asyncio.to_thread(mongodb_source_owner, uid) != str(principal.user_id):
         raise HTTPException(404, "Not found")
 
 
@@ -279,7 +271,9 @@ def shutdown_ingest_runtime(
     return _interrupt_ingest_runtime(reason, close_executor=True, own_jobs_only=True)
 
 
-def _reserve_ingest_slot(source_title: str | None, *, source_id: str | None = None) -> str:
+def _reserve_ingest_slot(
+    source_title: str | None, *, source_id: str | None = None, owner_id: str | None = None
+) -> str:
     """Queue an ingestion request and return its queue token."""
     title = (source_title or "ingestion").strip() or "ingestion"
     token = str(uuid4())
@@ -287,6 +281,7 @@ def _reserve_ingest_slot(source_title: str | None, *, source_id: str | None = No
         "token": token,
         "title": title,
         "source_id": source_id,
+        "owner_id": owner_id,
         "job_id": None,
         "queued_at": datetime.now(UTC).isoformat(),
     }
@@ -465,6 +460,7 @@ def _run_ingest_in_thread(
                     analyze_timeout_seconds=analyze_timeout_for_job(_JOB_TIMEOUT_SECS, estimated_calls),
                     resume_job_id=resume_job_id,
                     story_id=story_id,
+                    owner_id=owner_id,
                 )
             )
 
@@ -763,6 +759,7 @@ async def _save_uploaded_source_only(
     universe_uid: UUID,
     pack_type_enum: KnowledgePackType,
     content_type: str | None,
+    owner_id: str | None = None,
 ) -> dict[str, UUID | str]:
     """Store a source in MinIO + Mongo/Neo4j without running the heavy ingest pipeline yet."""
     safe_name = Path(filename).name.replace(" ", "_")
@@ -802,6 +799,7 @@ async def _save_uploaded_source_only(
         filename=filename,
         object_key=object_key,
         file_size_bytes=len(file_bytes),
+        owner_id=owner_id,
     )
     logger.info(
         "Saved source '%s' for later ingestion (source=%s, doc=%s)",
@@ -871,13 +869,13 @@ async def list_sources(principal: Principal = Depends(get_current_user)) -> list
 # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 async def get_source(source_id: str, principal: Principal = Depends(get_current_user)) -> dict:  # type: ignore
     uid = validate_uuid(source_id, "source_id")
+    await _require_source_owner(principal, source_id)
     with db_op("Database unavailable"):
         result = await asyncio.to_thread(
             mongodb_list_ingestion_jobs,
-            IngestionJobFilter(source_id=uid, limit=1, sort_order="desc"),
+            IngestionJobFilter(source_id=uid, limit=1, sort_order="desc", owner_id=_owner_id_of(principal)),
         )
     if result.jobs:
-        _check_job_owner(principal, result.jobs[0])
         return _source_from_job(result.jobs[0])
 
     with db_op("Database unavailable"):
@@ -886,8 +884,6 @@ async def get_source(source_id: str, principal: Principal = Depends(get_current_
     doc = next((item for item in all_docs if str(item.source_id) == str(uid)), None)
     if not doc:
         raise HTTPException(404, "Source not found")
-    if not is_local_mode(principal) and doc.owner_id != str(principal.user_id):
-        raise HTTPException(404, "Not found")
     return _source_from_doc(doc)
 
 
@@ -947,7 +943,7 @@ async def upload_source(
     saved_source: dict[str, UUID | str] | None = None
 
     if should_ingest:
-        queue_token = _reserve_ingest_slot(source_title)
+        queue_token = _reserve_ingest_slot(source_title, owner_id=_owner_id_of(principal))
         with _ingest_lock:
             queue_position = next(
                 (index + 1 for index, entry in enumerate(_ingest_pending_requests) if entry["token"] == queue_token),
@@ -1034,6 +1030,7 @@ async def upload_source(
                 universe_uid=universe_uid,
                 pack_type_enum=pack_type_enum,
                 content_type=file.content_type,
+                owner_id=_owner_id_of(principal),
             )
     except HTTPException:
         if queue_token:
@@ -1186,7 +1183,9 @@ async def rescan_source(
     src_uid = validate_uuid(source_id, "source_id")
 
     reservation_title = f"source:{str(src_uid)[:8]}"
-    queue_token = _reserve_ingest_slot(reservation_title, source_id=str(src_uid))
+    queue_token = _reserve_ingest_slot(
+        reservation_title, source_id=str(src_uid), owner_id=_owner_id_of(principal)
+    )
     with _ingest_lock:
         queue_position = next(
             (index + 1 for index, entry in enumerate(_ingest_pending_requests) if entry["token"] == queue_token),
@@ -1196,7 +1195,9 @@ async def rescan_source(
     try:
         # Find the most recent job for this source to get file info
         with db_op("Database unavailable"):
-            jobs_result = mongodb_list_ingestion_jobs(IngestionJobFilter(source_id=src_uid, limit=1, sort_order="desc"))
+            jobs_result = mongodb_list_ingestion_jobs(
+                IngestionJobFilter(source_id=src_uid, limit=1, sort_order="desc", owner_id=_owner_id_of(principal))
+            )
 
         prev_job = jobs_result.jobs[0] if jobs_result.jobs else None
         universe_uid = prev_job.universe_id if prev_job else None
@@ -1466,7 +1467,7 @@ async def _resume_analysis_job(uid: UUID, job: Any, *, owner_id: str | None = No
         raise HTTPException(500, f"Could not retrieve stored file: {exc}") from exc
 
     reservation_title = f"source:{str(job.source_id)[:8]}"
-    queue_token = _reserve_ingest_slot(reservation_title, source_id=str(job.source_id))
+    queue_token = _reserve_ingest_slot(reservation_title, source_id=str(job.source_id), owner_id=owner_id)
     _rename_ingest_request(queue_token, job.source_title)
     try:
         prepare_ingest_runtime()
@@ -1642,9 +1643,18 @@ async def list_jobs(principal: Principal = Depends(get_current_user)) -> list[di
         )
 
     jobs = [_job_to_dict(j) for j in result.jobs]
+    owner_id = _owner_id_of(principal)
+
+    # Titles name the caller's books only. A pending one keeps its real place in
+    # the shared queue.
+    def mine(entry: dict[str, Any]) -> bool:
+        return owner_id is None or entry.get("owner_id") == owner_id
+
     with _ingest_lock:
-        active_entries = [dict(entry) for entry in _ingest_active_requests.values()]
-        pending_entries = [dict(entry) for entry in _ingest_pending_requests]
+        active_entries = [dict(entry) for entry in _ingest_active_requests.values() if mine(entry)]
+        pending_entries = [
+            (index, dict(entry)) for index, entry in enumerate(_ingest_pending_requests, start=1) if mine(entry)
+        ]
 
     visible_job_ids = {job["id"] for job in jobs}
     visible_source_ids = {job["source_id"] for job in jobs}
@@ -1674,7 +1684,7 @@ async def list_jobs(principal: Principal = Depends(get_current_user)) -> list[di
         if source_id:
             visible_source_ids.add(source_id)
 
-    for index, entry in enumerate(pending_entries, start=1):
+    for index, entry in pending_entries:
         token = entry.get("token")
         source_id = entry.get("source_id")
 
@@ -1694,7 +1704,7 @@ async def list_jobs(principal: Principal = Depends(get_current_user)) -> list[di
             visible_source_ids.add(source_id)
 
     with db_op("Database unavailable"):
-        all_docs = await asyncio.to_thread(mongodb_list_documents)
+        all_docs = await asyncio.to_thread(mongodb_list_documents, owner_id=owner_id)
 
     for doc in all_docs:
         try:

@@ -42,6 +42,7 @@ from monitor_ui.ownership import (
     require_playable_character,
     require_scene_owner,
     require_story_owner,
+    require_system_source_readable,
     require_universe_owner,
     resource_route_guard,
 )
@@ -521,6 +522,9 @@ async def create_session(
         await require_character_owner(principal, body.persona_id)
     if pack_id:
         await require_pack_owner(db, principal, pack_id)
+    # These ride along with an owned pack, and either one is loaded as a pack.
+    for source_id in {system_source_id, system_id} - {None, "", pack_id}:
+        await require_system_source_readable(db, principal, str(source_id))
     if body.story_id:
         await require_story_owner(db, principal, body.story_id)
     if body.scene_id:

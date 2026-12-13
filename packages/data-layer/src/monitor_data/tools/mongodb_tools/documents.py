@@ -60,9 +60,12 @@ def mongodb_find_document_by_filename(filename: str, universe_id: UUID) -> Docum
     )
 
 
-def mongodb_find_document_by_content_hash(content_hash: str) -> DocumentResponse | None:
+def mongodb_find_document_by_content_hash(content_hash: str, owner_id: str | None = None) -> DocumentResponse | None:
     """
-    Find a Document by content hash, system-wide (not scoped to a universe).
+    Find a Document by content hash, in any universe.
+
+    With ``owner_id`` only that user's documents count. Two users may upload the
+    same book: matching the other user's copy named it, and handed it over.
 
     INGESTION_PIPELINE_AUDIT.md Finding 7: the same real content was
     re-uploaded repeatedly under different filenames (``Death_in_Space.pdf``
@@ -75,7 +78,7 @@ def mongodb_find_document_by_content_hash(content_hash: str) -> DocumentResponse
     """
     client = get_mongodb_client()
     doc = client["documents"].find_one(
-        {"content_hash": content_hash},
+        {"content_hash": content_hash, **({"owner_id": owner_id} if owner_id else {})},
         sort=[("created_at", -1)],
     )
     if not doc:
@@ -316,6 +319,24 @@ def mongodb_record_verdict(
     }
     client["canon_verdicts"].insert_one(doc)
     return {"verdict_id": str(verdict_id), "status": "recorded"}
+
+
+def mongodb_source_owner(source_id: UUID | str) -> str | None:
+    """The user who added a source, or None when nobody can be shown to own it.
+
+    The document says who uploaded it. For documents saved before they carried
+    an owner, the first job that really processed it does. A later job proves
+    nothing: anyone uploading the same bytes used to get one for this source.
+    """
+    client = get_mongodb_client()
+    sid = str(source_id)
+    doc = client["documents"].find_one({"source_id": sid}, sort=[("created_at", 1)])
+    if isinstance(doc, dict) and doc.get("owner_id"):
+        return str(doc["owner_id"])
+    job = client["ingestion_jobs"].find_one(
+        {"source_id": sid, "status": {"$ne": "flagged_duplicate"}}, sort=[("created_at", 1)]
+    )
+    return str(job["owner_id"]) if isinstance(job, dict) and job.get("owner_id") else None
 
 
 def mongodb_set_document_owner(doc_id: UUID | str, owner_id: str) -> None:

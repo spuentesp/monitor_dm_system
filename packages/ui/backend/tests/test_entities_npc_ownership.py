@@ -347,6 +347,27 @@ def test_collect_body_ids_applies_each_key_at_its_own_depth():
     assert _collect_body_ids("not a dict") == {} and _collect_body_ids(None) == {}
 
 
+def test_padding_a_body_cannot_hide_a_foreign_id():
+    """The walk stopped at 500 ids and at depth 5, and let the rest through unchecked."""
+    from fastapi import HTTPException
+
+    from monitor_ui.ownership import _BODY_MAX_IDS, _collect_body_ids
+
+    own, foreign = str(uuid4()), str(uuid4())
+    repeated = {"x": [{"universe_id": own}] * (_BODY_MAX_IDS + 1), "universe_id": foreign}
+    assert _collect_body_ids(repeated) == {"universe_id": {own, foreign}}
+
+    deep: dict = {"universe_id": foreign}
+    for _ in range(2000):
+        deep = {"x": [deep]}
+    assert _collect_body_ids(deep) == {"universe_id": {foreign}}
+
+    distinct = {"x": [{"universe_id": str(uuid4())} for _ in range(_BODY_MAX_IDS)], "universe_id": foreign}
+    with pytest.raises(HTTPException) as refused:
+        _collect_body_ids(distinct)
+    assert refused.value.status_code == 422
+
+
 class TestBodyKeysAreWiredToTheirResolvers:
     """Wiring: each body key reaches its ownership resolver, and a refusal is the
     generic 404 before the handler runs (the resolvers themselves are tested in
@@ -379,6 +400,7 @@ class TestBodyKeysAreWiredToTheirResolvers:
             "require_entities_owner",
             "require_random_table_id_owner",
             "require_collection_owner",
+            "require_ingest_source_owner",
         ):
             monkeypatch.setattr(own, name, make(name))
         return c, seen
@@ -392,6 +414,15 @@ class TestBodyKeysAreWiredToTheirResolvers:
             headers=_csrf(c),
         )
         assert r.status_code == 404 and seen == [("require_proposal_owner", pid)]
+
+    @pytest.mark.parametrize("key", ["source_id", "source_ids"])
+    def test_canon_cannot_cite_another_users_book(self, refused, key):
+        c, seen = refused
+        source = str(uuid4())
+        r = c.post(
+            "/api/random-tables", json={"name": "t", key: [source] if key == "source_ids" else source}, headers=_csrf(c)
+        )
+        assert r.status_code == 404 and seen == [("require_ingest_source_owner", source)]
 
     def test_pack_id_when_generating_an_entity(self, refused):
         c, seen = refused
