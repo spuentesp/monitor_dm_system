@@ -7,8 +7,9 @@ cannot be compared. After the active embedding model changes, its collections
 start empty. This script reads the passages stored for another model, embeds
 them with the active one and writes them to the active one's collections.
 
-The source text is the ``text`` payload of each point. Points without it cannot
-be embedded and are skipped; ``--dry-run`` shows how many there are. The source
+The source text is the ``text`` payload of each point. Memory points keep only
+an id, so their text is read from MongoDB. Points with no text anywhere are
+skipped; ``--dry-run`` shows how many there are. The source
 collections are only read, so going back to the previous model needs no reindex.
 
 USAGE
@@ -71,10 +72,18 @@ async def _source_of(client, collection: str, active: str, source: str | None) -
     return others[0] if others else None
 
 
+def _memory_texts(memory_ids: list[str]) -> dict[str, str]:
+    """Memory id -> text, from MongoDB, which holds the canonical text."""
+    from monitor_data.db.mongodb import get_mongodb_client
+
+    rows = get_mongodb_client().get_collection("character_memories").find({"memory_id": {"$in": memory_ids}})
+    return {str(row["memory_id"]): row.get("text") or "" for row in rows}
+
+
 async def _reindex_one(
     service, qdrant, collection: str, *, source: str | None, dry_run: bool, batch_size: int
 ) -> dict:
-    from monitor_data.retrieval.contracts import Document
+    from qdrant_client.models import PointStruct
 
     client = qdrant.get_client()
     active = await client.physical_name(collection)
@@ -83,24 +92,32 @@ async def _reindex_one(
         print(f"  [{collection}] no other model's data to read — skipping")
         return {"collection": collection, "total": 0, "reindexed": 0, "no_text": 0}
 
-    docs: list[Document] = []
-    no_text = 0
-    async for point in _scroll_all(client, origin):
-        payload = dict(getattr(point, "payload", None) or {})
-        text = payload.pop("text", None)
-        if not text or not str(text).strip():
-            no_text += 1
-            continue
-        docs.append(Document(id=str(point.id), text=str(text), payload=payload))
+    points = [point async for point in _scroll_all(client, origin)]
+    stored = _memory_texts([str(p.id) for p in points]) if collection == "memories" else {}
+    docs = []
+    for point in points:
+        payload = dict(point.payload or {})
+        text = str(payload.get("text") or stored.get(str(point.id)) or "").strip()
+        if text:
+            docs.append((point.id, text, payload))
+    no_text = len(points) - len(docs)
 
     print(f"  [{collection}] {origin} -> {active}: {len(docs)} to embed, {no_text} without text (skipped)")
     result = {"collection": collection, "total": len(docs) + no_text, "reindexed": 0, "no_text": no_text}
     if dry_run:
         return result
 
+    await qdrant.ensure_collection(collection)
     for start in range(0, len(docs), batch_size):
         batch = docs[start : start + batch_size]
-        await service.index(collection, batch)
+        vectors = await service.embed_docs([text for _, text, _ in batch])
+        await client.upsert(
+            collection_name=collection,
+            points=[
+                PointStruct(id=point_id, vector=vector, payload=payload)
+                for (point_id, _, payload), vector in zip(batch, vectors, strict=True)
+            ],
+        )
         result["reindexed"] += len(batch)
         print(f"    [{collection}] {result['reindexed']}/{len(docs)}")
     return result
