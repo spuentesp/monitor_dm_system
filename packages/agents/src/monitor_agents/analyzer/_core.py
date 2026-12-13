@@ -3721,6 +3721,19 @@ class Analyzer(BaseAgent):
                 ),
             )
 
+        # Before the raw HTTP API: that one skips RoutedQdrantClient, so it looks for
+        # the logical name instead of the active embedding model's collection.
+        if hasattr(qdrant, "query_points"):
+            response = await qdrant.query_points(
+                collection_name=collection,
+                query=vector,
+                limit=limit,
+                with_payload=True,
+                with_vectors=False,
+                query_filter=query_filter,
+            )
+            return list(getattr(response, "points", []) or getattr(response, "result", []) or [])
+
         search_api = getattr(getattr(qdrant, "http", None), "search_api", None)
         if search_api is not None and hasattr(search_api, "search_points"):
             response = await search_api.search_points(
@@ -3734,17 +3747,6 @@ class Analyzer(BaseAgent):
                 ),
             )
             return list(getattr(response, "result", []) or [])
-
-        if hasattr(qdrant, "query_points"):
-            response = await qdrant.query_points(
-                collection_name=collection,
-                query=vector,
-                limit=limit,
-                with_payload=True,
-                with_vectors=False,
-                query_filter=query_filter,
-            )
-            return list(getattr(response, "points", []) or getattr(response, "result", []) or [])
 
         raise AttributeError("No supported Qdrant search method found")
 

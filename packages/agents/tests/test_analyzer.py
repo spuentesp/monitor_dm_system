@@ -849,6 +849,25 @@ async def test_analyzer_uses_http_search_fallback_when_search_method_is_missing(
     assert set(searched_collections) == {"snippets"}
 
 
+@pytest.mark.asyncio
+async def test_analyzer_search_goes_through_the_client_that_translates_names():
+    """The raw HTTP API looks up the logical name, which has no collection since
+    each embedding model got its own: section searches all failed with a 404."""
+
+    class RawApi:
+        async def search_points(self, **_kwargs):
+            raise AssertionError("bypasses the per-model collection name")
+
+    class Client:
+        http = SimpleNamespace(search_api=RawApi())
+
+        async def query_points(self, *, collection_name, **_kwargs):
+            return SimpleNamespace(points=[collection_name])
+
+    hits = await Analyzer._search_qdrant_points(Client(), "snippets", [0.1], MagicMock(), 5)
+    assert hits == ["snippets"]
+
+
 def test_infer_relationships_generates_global_neighborhood_batches():
     """Sub-plan 2 Task 1: For each real container (entity that has
     children), the new global neighborhood batching must include the
