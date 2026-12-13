@@ -39,6 +39,7 @@ import json
 import secrets
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import uuid4
@@ -55,6 +56,9 @@ from live_tenancy_smoke import (  # noqa: E402
 )
 
 REFUSED = (401, 403, 404)
+# The ownership checks' own answer. Getting it where B's ids reach a later,
+# different error shows the foreign id was what got refused.
+GUARD_REFUSAL = '{"detail":"Not found"}'
 STREAM_SECONDS = 5.0
 METHOD_ORDER = ("get", "post", "put", "patch", "delete")
 
@@ -92,17 +96,23 @@ ALIASES = {
     "authored_prompt_collection_id": "collection_id",
     "tone_profile_ids": "profile_id",
     "lib_id": "library_id",
+    "archetype_id": "entity_id",
+    # A chat's rules source: loaded as a pack wherever one has this id.
+    "system_source_id": "pack_id",
 }
 
 COMBAT = "combat sessions are keyed by (universe, client-chosen key); the universe is checked"
 STORED = "stored as a label on the caller's own row; nothing loads the row it names"
+LINK = "a share link is the permission: whoever holds it may read what it publishes"
 PUBLIC = "a published listing is readable and importable by every signed-in user"
 # (path, parameter) pairs whose foreign id is accepted, read in the handler and
-# found harmless. A LEAK is excused only for PUBLIC.
+# found harmless. A LEAK is excused only for PUBLIC and LINK.
 REVIEWED = {
     ("/api/marketplace/listings", ""): PUBLIC,
     ("/api/marketplace/listings/{listing_id}", "listing_id"): PUBLIC,
     ("/api/marketplace/listings/{listing_id}/import", "listing_id"): PUBLIC,
+    ("/api/share/{token}", "token"): LINK,
+    ("/api/random-tables/{table_id}/roll", "actor_id"): "the handler ignores it",
     ("/api/gm/combat/start", "session_id"): COMBAT,
     ("/api/gm/combat/{session_id}/end", "session_id"): COMBAT,
     ("/api/gm/combat/{session_id}/initiative", "session_id"): COMBAT,
@@ -116,6 +126,7 @@ REVIEWED = {
     ("/api/prompt-collections", "entry_id"): "names an entry inside the collection being created",
     ("/api/prompt-collections/{collection_id}", "entry_id"): "names an entry inside the caller's own collection",
     ("/api/image/visual-identities/current", "approved_reference_asset_ids"): STORED,
+    ("/api/ingest/packs/{pack_id}", "source_document_ids"): "the update model has no such field; it is dropped",
     ("/api/modes/active", "world_id"): "stored in the caller's own mode; nothing loads the world",
     ("/api/image/scene", "session_id"): "sent with conversation_id here; form_probes sends it alone",
     ("/api/universes/universes/{universe_id}/seed", "template_ids"): "the handler ignores it",
@@ -126,6 +137,11 @@ REVIEWED = {
 class Answer(NamedTuple):
     status_code: int
     text: str
+
+
+def leaks(canary: str, text: str) -> bool:
+    """Titles get title-cased and names slugged, so case must not hide a leak."""
+    return canary.lower() in text.lower()
 
 
 def canonical(name: str) -> str:
@@ -172,7 +188,6 @@ def seed_user(client: Any, user_id: str, text: str, problems: list[str]) -> dict
     base = f"/api/entities/entities/{uni}"
     post("fact_id", f"{base}/facts", {"statement": text, "entity_ids": [ids["entity_id"]]}, "id", "fact_id")
     post("axiom_id", f"{base}/axioms", {"statement": text, "domain": "metaphysics"}, "id", "axiom_id")
-    post("event_id", f"{base}/events", {"title": text, "start_time": "2026-01-01T00:00:00Z"}, "id", "event_id")
     post(
         "relationship_id",
         "/api/entities/entities/relationships",
@@ -210,7 +225,22 @@ def seed_user(client: Any, user_id: str, text: str, problems: list[str]) -> dict
     )
     post("library_id", "/api/tone/libraries", {"name": text, "universe_id": uni}, "library_id", "id")
     seed_rows(ids, text, problems)
+    saved = client.post(
+        "/api/ingest/sources/upload",
+        files={"file": (f"{text}.txt", text.encode(), "text/plain")},
+        data={"universe_id": uni, "ingest_now": "false"},
+        headers=csrf_headers(client),
+    )
+    if saved.status_code == 201:
+        ids["source_id"] = str(saved.json()["id"])
+    else:
+        problems.append(f"source_id: upload -> {saved.status_code} {saved.text[:200]}")
+    post("token_id", "/api/auth/tokens", {"name": text}, "id")
     if "story_id" in ids:
+        shared = {"universe_id": uni, "story_id": ids["story_id"], "title": text, "content": text}
+        share = post("artifact_id", "/api/gm/share/publish", {**shared, "artifact_type": "recap"}, "artifact_id")
+        if share:
+            ids["token"] = share["token"]
         post("party_id", "/api/parties", {"story_id": ids["story_id"], "name": text}, "id", "party_id")
         post(
             "play_session_id",
@@ -255,10 +285,12 @@ def seed_rows(ids: dict[str, str], text: str, problems: list[str]) -> None:
     from monitor_data.schemas.memories import MemoryCreate
     from monitor_data.schemas.proposed_changes import ProposedChangeCreate
     from monitor_data.schemas.scenes import SceneCreate, TurnCreate
+    from monitor_data.schemas.facts import EventCreate
     from monitor_data.schemas.stories import StoryCreate
+    from monitor_data.schemas.transcripts import TranscriptCreate
     from monitor_data.tools.mongodb_tools import character_sheets, generated_assets, ingestion_jobs
-    from monitor_data.tools.mongodb_tools import memories, proposals, scenes
-    from monitor_data.tools.neo4j_tools import stories
+    from monitor_data.tools.mongodb_tools import memories, proposals, scenes, transcripts
+    from monitor_data.tools.neo4j_tools import facts, stories
 
     uni, entity = UUID(ids["universe_id"]), UUID(ids["entity_id"])
 
@@ -306,6 +338,20 @@ def seed_rows(ids: dict[str, str], text: str, problems: list[str]) -> None:
             VisualIdentityCreate(character_id=ids.get("character_id"), description=text)
         ),
         "identity_id",
+    )
+    put(
+        "event_id",
+        lambda: facts.neo4j_create_event(
+            EventCreate(universe_id=uni, title=text, description=text, start_time=datetime(2026, 1, 1, tzinfo=UTC))
+        ),
+        "id",
+    )
+    put(
+        "transcript_id",
+        lambda: transcripts.mongodb_create_transcript(
+            TranscriptCreate(universe_id=uni, story_id=story, owner_id=ids["user_id"], text=text)
+        ),
+        "transcript_id",
     )
     put("turn_id", lambda: scenes.mongodb_append_turn(scene, TurnCreate(speaker=Speaker.GM, text=text)), "turn_id")
     put(
@@ -392,7 +438,7 @@ def build_body(schema: Schema, node: Any, name: str, pick: Any, text: str, used:
             nested = isinstance(inner, dict) and (
                 inner.get("type") == "array" and "properties" in (schema.resolve(inner.get("items", {})) or {})
             )
-            if prop in required or prop.endswith(("_id", "_ids")) or nested:
+            if prop in required or prop.endswith(("_id", "_ids")) or prop == "expected_version" or nested:
                 value = build_body(schema, sub, prop, pick, text, used, depth + 1)
                 if value is not None:
                     out[prop] = value
@@ -492,9 +538,10 @@ def sweep(
             )
             continue
         for name in sorted(names):
-            if lookup(theirs, name, path) is None:
-                continue
             key = f"{route} [{name}]"
+            if lookup(theirs, name, path) is None:
+                untested[key] = "A owns no such id"
+                continue
             try:
                 probe = request(client, schema, path, method, op, mine, theirs, name, text)
             except httpx.HTTPError as exc:
@@ -511,9 +558,9 @@ def sweep(
                 "control": control_status,
                 "body": response.text[:300],
             }
-            kind = "LEAK" if canary in response.text else "NOT-REFUSED"
+            kind = "LEAK" if leaks(canary, response.text) else "NOT-REFUSED"
             reason = REVIEWED.get((path, name))
-            if reason and (kind != "LEAK" or reason == PUBLIC):
+            if reason and (kind != "LEAK" or reason in (PUBLIC, LINK)):
                 continue
             if kind == "LEAK" or response.status_code not in REFUSED:
                 findings.append({"kind": kind, **row})
@@ -522,7 +569,7 @@ def sweep(
                     f"{response.text[:160]!r}",
                     flush=True,
                 )
-            elif control_status in REFUSED:
+            elif control_status in REFUSED and not (GUARD_REFUSAL in response.text and GUARD_REFUSAL not in control[0].text):
                 untested[key] = f"control is refused too ({control_status})"
     return findings, untested
 
@@ -535,7 +582,7 @@ def list_probes(client: Any, schema: Schema, canary: str) -> list[dict[str, Any]
             continue
         for query in ({}, {"limit": 100}):
             response = client.get(path, params=query)
-            if canary in response.text and REVIEWED.get((path, "")) != PUBLIC:
+            if leaks(canary, response.text) and REVIEWED.get((path, "")) != PUBLIC:
                 print(f"LEAK: GET {path} {query} lists another user's rows", flush=True)
                 findings.append({"kind": "LEAK", "route": f"GET {path}", "foreign": "(no filter)"})
                 break
@@ -547,6 +594,9 @@ def form_probes(client: Any, mine: dict[str, str], theirs: dict[str, str], canar
     book = json.dumps({"entries": {"0": {"key": ["x"], "content": "probe text"}}})
     blob = ("probe.txt", b"probe text", "text/plain")
     own_form = {"universe_id": mine["universe_id"]}
+    # The guard once stopped reading a body after 500 ids, so a foreign id
+    # behind that many of the caller's own went through unchecked.
+    padding = {"pad": [{"universe_id": mine["universe_id"]}] * 600}
     cases: list[tuple[str, str, dict[str, Any]]] = [
         ("/api/lorebook/import", "character_id", {"data": {"payload": book}}),
         ("/api/ingest/assets/upload", "universe_id", {"files": {"file": blob}}),
@@ -557,24 +607,24 @@ def form_probes(client: Any, mine: dict[str, str], theirs: dict[str, str], canar
         ("/api/gm/audio/transcribe", "story_id", {"files": {"file": blob}, "data": own_form}),
         ("/api/gm/audio/transcribe", "scene_id", {"files": {"file": blob}, "data": own_form}),
         ("/api/gm/audio/transcribe", "session_id", {"files": {"file": blob}, "data": own_form}),
+        ("/api/gm/lookup/npc", "universe_id", {"json": {**padding, "query": "probe text"}}),
+        ("/api/chat", "system_source_id", {"json": {"title": "probe", "pack_id": mine["pack_id"]}}),
         ("/api/image/scene", "session_id", {"json": {}}),
         ("/api/image/scene", "conversation_id", {"json": {}}),
     ]
     findings = []
     for path, name, kwargs in cases:
         value = lookup(theirs, name, path)
-        if name == "source_id":
-            value = str(uuid4())
         if value is None:
             findings.append({"kind": "NOT-REFUSED", "route": path, "foreign": name, "body": "A has no such id"})
             continue
         part = "json" if "json" in kwargs else "data"
         sent = {**kwargs, part: {**kwargs.get(part, {}), name: value}}
         response = client.post(path, headers=csrf_headers(client), **sent)
-        if canary not in response.text and response.status_code in REFUSED:
+        if not leaks(canary, response.text) and response.status_code in REFUSED:
             print(f"FORM OK: POST {path} [{name}] -> {response.status_code}")
             continue
-        kind = "LEAK" if canary in response.text else "NOT-REFUSED"
+        kind = "LEAK" if leaks(canary, response.text) else "NOT-REFUSED"
         print(f"{kind}: POST {path} [{name}] -> {response.status_code} {response.text[:160]!r}", flush=True)
         findings.append(
             {"kind": kind, "route": f"POST {path}", "foreign": name, "status": response.status_code, "body": response.text[:300]}
