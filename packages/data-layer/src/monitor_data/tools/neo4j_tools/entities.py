@@ -24,6 +24,7 @@ from monitor_data.schemas.entity_subtypes import (
     coerce_group_subtype,
     coerce_place_subtype,
 )
+from monitor_data.schemas.relationships import RelationshipType
 from monitor_data.tenancy import assert_entity_write, assert_universe_write
 from monitor_data.tools.neo4j_tools._helpers import verify_node_exists
 
@@ -245,8 +246,9 @@ def neo4j_list_entities(filters: EntityFilter) -> EntityListResponse:
     """
     client = get_neo4j_client()
 
-    # Build WHERE clause
-    where_clauses = []
+    # Build WHERE clause. Templates saved before they lost their :Entity label
+    # lack the fields EntityResponse requires, and one of them broke the whole list.
+    where_clauses = ["NOT e:EntityTemplate"]
     params: dict[str, Any] = {}
 
     if filters.universe_id:
@@ -663,7 +665,7 @@ def neo4j_save_entity_as_template(entity_id: UUID, template_name: str) -> dict[s
 
     # Create the template node
     create_query = """
-    CREATE (t:EntityTemplate:Entity {
+    CREATE (t:EntityTemplate {
         id: $template_id,
         name: $template_name,
         entity_type: $entity_type,
@@ -846,14 +848,18 @@ def neo4j_create_character_relationship(
     if rel_type not in safe_types:
         raise ValueError(f"Invalid relationship type: {rel_type}. Must be one of: {', '.join(sorted(safe_types))}")
 
-    create_query = """
-    MATCH (a:Entity {id: $from_id})
-    MATCH (b:Entity {id: $to_id})
-    CREATE (a)-[r:RELATIONSHIP {rel_type: $rel_type, properties: $props}]->(b)
+    # The edge label must be a RelationshipType: the relationship readers parse
+    # it, and one unknown label fails the whole list. Finer types (ALLY_OF, …)
+    # keep their name in ``rel_type``. Neo4j cannot store a map, hence the JSON.
+    edge = rel_type if rel_type in RelationshipType.__members__ else RelationshipType.RELATED_TO.value
+    create_query = f"""
+    MATCH (a:Entity {{id: $from_id}})
+    MATCH (b:Entity {{id: $to_id}})
+    CREATE (a)-[r:{edge} {{rel_type: $rel_type, properties: $props, category: 'social'}}]->(b)
     RETURN type(r) AS rel_type, a.id AS from_id, b.id AS to_id
     """
     client.execute_write(
-        create_query, {"from_id": str(from_id), "to_id": str(to_id), "rel_type": rel_type, "props": props}
+        create_query, {"from_id": str(from_id), "to_id": str(to_id), "rel_type": rel_type, "props": json.dumps(props)}
     )
 
     return {
@@ -876,7 +882,7 @@ def neo4j_save_template(entity_id: str, template_name: str) -> str:
 
     q = """
     MATCH (e:Entity {id: $entity_id})
-    CREATE (t:EntityTemplate:Entity {
+    CREATE (t:EntityTemplate {
         id: $new_id,
         name: $template_name,
         properties: e.properties

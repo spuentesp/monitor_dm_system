@@ -8,6 +8,7 @@ when databases are not available.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -68,6 +69,7 @@ from monitor_ui.auth import (
     usage_quota_guard,
 )
 from monitor_ui.ownership import (
+    owned_entity_ids,
     owned_world_ids,
     require_character_owner,
     require_entities_owner,
@@ -986,18 +988,25 @@ async def list_characters(
 
         system_uuid = UUID(system_id)
         owned_w = await owned_world_ids(db, principal)
-        sheets = mongodb_list_character_sheets(
-            CharacterSheetFilter(
-                entity_id=None,
-                game_system_id=system_uuid,
-                system_source_type=None,
-                system_source_id=None,
-                is_active=None,
-                limit=200,
-                offset=0,
-            )
-        )
-        if not sheets.sheets:
+        # The filter caps a page at 100, and the sheets span every user, so read
+        # them all before dropping the ones this caller does not own.
+        sheets: list[Any] = []
+        while True:
+            page = mongodb_list_character_sheets(
+                CharacterSheetFilter(
+                    entity_id=None,
+                    game_system_id=system_uuid,
+                    system_source_type=None,
+                    system_source_id=None,
+                    is_active=None,
+                    limit=100,
+                    offset=len(sheets),
+                )
+            ).sheets
+            sheets.extend(page)
+            if len(page) < 100:
+                break
+        if not sheets:
             return []
 
         # Only entities in the caller's universes — never an unscoped list.
@@ -1020,7 +1029,7 @@ async def list_characters(
                 state_tags=list(getattr(entities_by_id.get(str(sheet.entity_id)), "state_tags", [])),
                 canon_level=str(getattr(entities_by_id.get(str(sheet.entity_id)), "canon_level", "canon")),
             )
-            for sheet in sheets.sheets
+            for sheet in sheets
             if str(sheet.entity_id) in entities_by_id
         ]
     except Exception:  # noqa: BLE001  # reason: falls back to `[]` on failure (in list_characters)
@@ -1277,6 +1286,8 @@ async def import_character_from_universe(
     db: PostgresClient = Depends(get_postgres),
 ) -> CharacterDetail:
     """Import an existing universe NPC as a standalone character."""
+    # The source NPC must live in a universe the caller owns (foreign → 404).
+    await require_entities_owner(db, principal, [body.source_entity_id])
     try:
         from monitor_data.db.neo4j import get_neo4j_client
 
@@ -1294,20 +1305,16 @@ async def import_character_from_universe(
         raise HTTPException(status_code=404, detail="NPC not found in universe")
     entity = rows[0]["e"]
 
-    # The source NPC's universe must belong to the caller (foreign → 404).
-    uni_rows = client.execute_read(
-        "MATCH (e:EntityInstance {id: $id})-[:IN_UNIVERSE]->(u:Universe) RETURN u.id AS uid",
-        {"id": body.source_entity_id},
-    )
-    if uni_rows:
-        await require_universe_owner(db, principal, uni_rows[0]["uid"])
+    # Neo4j holds an entity's properties as a JSON string.
+    raw_props = entity.get("properties") or {}
+    props = json.loads(raw_props) if isinstance(raw_props, str) else raw_props
 
     doc = _create_character_doc(
         {
             "name": entity.get("name", "Unknown"),
             "description": entity.get("description", ""),
-            "personality": entity.get("properties", {}).get("personality", ""),
-            "gm_notes": entity.get("properties", {}).get("gm_notes", ""),
+            "personality": props.get("personality", ""),
+            "gm_notes": props.get("gm_notes", ""),
             "is_ooc_persona": body.as_ooc_persona,
             "entity_id": body.source_entity_id,
             "owner_id": str(principal.user_id),
@@ -1463,10 +1470,13 @@ async def expand_character(
     response_model=CharacterExpandResponse,
 )
 async def create_character_version(
-    character_id: str, body: CharacterVersionCreateRequest, principal: Principal = Depends(get_current_user)
+    character_id: str,
+    body: CharacterVersionCreateRequest,
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> CharacterExpandResponse:
     """Create (or fetch) a per-universe incarnation of the character."""
-    return await expand_character(character_id, body=body, principal=principal)
+    return await expand_character(character_id, body=body, principal=principal, db=db)
 
 
 @router.get(
@@ -2282,7 +2292,7 @@ async def create_event(universe_id: UUID, body: EventCreateRequest) -> dict[str,
     from monitor_data.schemas.proposed_changes import ProposedChangeCreate
     from monitor_data.tools.mongodb_tools.proposals import mongodb_create_proposed_change
 
-    payload = body.model_dump(exclude={"universe_id"})
+    payload = body.model_dump(mode="json", exclude={"universe_id"})
     payload["universe_id"] = str(universe_id)
     payload["operation"] = "create"
 
@@ -2323,14 +2333,15 @@ async def list_events(
         scope=scope,
         start_after=start_after,
         start_before=start_before,
+        limit=limit,
+        offset=offset,
     )
     try:
-        # reason: neo4j_list_events signature accepts only `filters: EventFilter | None` and returns `list[EventResponse]`; caller passes unsupported `limit`/`offset` kwargs and unpacks a single list into `(items, total)`
-        items, total = neo4j_list_events(filters, limit=limit, offset=offset)  # type: ignore
+        events = neo4j_list_events(filters)
         return {
-            # reason: list-comprehension of `i.model_dump(mode="json")` produces `list[dict[str, Any]]`; Pydantic's `model_dump` return type is Any, so the dict-literal entry has to be suppressed without Annotated[]
-            "items": [i.model_dump(mode="json") for i in items],  # type: ignore
-            "total": total,
+            "items": [event.model_dump(mode="json") for event in events],
+            # The tool returns a page without a count: this is the rows seen so far.
+            "total": offset + len(events),
             "limit": limit,
             "offset": offset,
         }
@@ -2347,7 +2358,7 @@ async def update_event(event_id: UUID, body: EventUpdate) -> dict[str, Any]:
     from monitor_data.schemas.proposed_changes import ProposedChangeCreate
     from monitor_data.tools.mongodb_tools.proposals import mongodb_create_proposed_change
 
-    payload = body.model_dump(exclude_unset=True)
+    payload = body.model_dump(mode="json", exclude_unset=True)
     payload["event_id"] = str(event_id)
     payload["operation"] = "update"
 
@@ -2571,8 +2582,10 @@ async def list_character_sheets(
     is_active: bool | None = None,
     limit: int = 20,
     offset: int = 0,
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> CharacterSheetListResponse:
-    """List character sheets with optional filters."""
+    """List the caller's character sheets with optional filters."""
     from monitor_data.tools.mongodb_tools.character_sheets import (
         mongodb_list_character_sheets,
     )
@@ -2584,7 +2597,9 @@ async def list_character_sheets(
             is_active_bool = is_active
     else:
         is_active_bool = None
+    owned = await owned_entity_ids(db, principal)
     params = CharacterSheetFilter(
+        entity_ids=None if owned is None else [UUID(i) for i in owned],
         entity_id=entity_id,
         game_system_id=game_system_id,
         is_active=is_active_bool,

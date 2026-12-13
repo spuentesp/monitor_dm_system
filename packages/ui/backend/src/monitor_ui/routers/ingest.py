@@ -46,7 +46,12 @@ from monitor_data.db.minio import get_minio_client
 from monitor_data.db.mongodb import get_mongodb_client
 from monitor_data.db.postgres import PostgresClient
 from monitor_ui.auth import Principal, get_current_user, get_postgres, require_admin, is_local_mode
-from monitor_ui.ownership import require_multiverse_owner, require_story_owner, resource_route_guard
+from monitor_ui.ownership import (
+    require_multiverse_owner,
+    require_story_owner,
+    require_universe_owner,
+    resource_route_guard,
+)
 from monitor_data.db.postgres import get_postgres_client
 from monitor_data.schemas.base import IngestionStatus
 from monitor_data.schemas.ingestion_jobs import IngestionJobFilter
@@ -1835,6 +1840,8 @@ async def upload_asset(
     universe_id: str | None = Form(default=None),
     asset_type: str = Form(default="image"),
     label: str | None = Form(default=None),
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
     # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 ) -> dict:  # type: ignore
     """
@@ -1843,6 +1850,11 @@ async def upload_asset(
     Stores the file in MinIO and records metadata in MongoDB `binary_assets`
     collection. Returns the asset metadata including a presigned URL.
     """
+    # The route guard reads JSON bodies only; these ids arrive as form fields.
+    if universe_id:
+        await require_universe_owner(db, principal, universe_id)
+    if source_id:
+        await _require_source_owner(principal, source_id)
     minio = get_minio_client()
     mongo = get_mongodb_client()
 
@@ -1875,6 +1887,7 @@ async def upload_asset(
 
     asset_doc = {
         "_id": str(asset_uid),
+        "owner_id": str(principal.user_id),
         "filename": filename,
         "content_type": content_type,
         "size_bytes": len(file_bytes),
@@ -1913,11 +1926,14 @@ async def list_assets(
     asset_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_user),
     # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 ) -> dict:  # type: ignore
-    """List binary assets with optional filters."""
+    """List the caller's binary assets with optional filters."""
     mongo = get_mongodb_client()
     query: dict[str, Any] = {"deleted": False}
+    if not is_local_mode(principal):
+        query["owner_id"] = str(principal.user_id)
     if source_id:
         query["source_id"] = source_id
     if universe_id:
@@ -1929,8 +1945,7 @@ async def list_assets(
     with db_op("Database error"):
         total = mongo.get_collection("binary_assets").count_documents(query)
     items = []
-    # reason: iterating a sync pymongo cursor (find().sort().skip().limit()) with async for — sync cursors are not AsyncIterable, mypy can't bridge without an explicit Motor-style wrapper
-    async for doc in cursor:  # type: ignore
+    for doc in cursor:
         # Refresh presigned URL
         minio = get_minio_client()
         presigned = await minio.presigned_url(doc["object_key"], expires_sec=3600)

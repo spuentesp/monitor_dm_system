@@ -244,16 +244,7 @@ def ui_client() -> Generator[TestClient, None, None]:
     from monitor_ui.routers import modes as modes_router
 
     # Reset modes in-memory state
-    modes_router._ACTIVE.clear()
-    modes_router._ACTIVE.update(
-        {
-            "mode_id": "autonomous_gm",
-            "world_id": None,
-            "character_id": None,
-            "tone": "dramatic",
-            "context_depth": "standard",
-        }
-    )
+    modes_router._ACTIVE_BY_USER.clear()
 
     # Create a fresh app without the real lifespan (bypasses MongoDB calls in _startup_runtime)
     app = FastAPI(title="MONITOR UI API (test)")

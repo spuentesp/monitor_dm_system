@@ -192,6 +192,8 @@ def mongodb_list_character_sheets(
     sheets = mongo_client["character_sheets"]
 
     query: dict[str, Any] = {}
+    if params.entity_ids is not None:
+        query["$and"] = [{"entity_id": {"$in": [str(e) for e in params.entity_ids]}}]
     if params.entity_id:
         query["entity_id"] = str(params.entity_id)
     if params.game_system_id:

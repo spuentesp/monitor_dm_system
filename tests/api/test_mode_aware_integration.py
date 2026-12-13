@@ -125,16 +125,7 @@ def _mock_db(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(chat_router, "start_story_agreements", fake_start_story_agreements)
     monkeypatch.setattr(chat_router, "start_character_interview", fake_start_character_interview)
 
-    modes_router._ACTIVE.clear()
-    modes_router._ACTIVE.update(
-        {
-            "mode_id": "autonomous_gm",
-            "world_id": None,
-            "character_id": None,
-            "tone": "dramatic",
-            "context_depth": "standard",
-        }
-    )
+    modes_router._ACTIVE_BY_USER.clear()
     yield
 
 

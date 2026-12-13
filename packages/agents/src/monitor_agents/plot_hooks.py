@@ -28,6 +28,9 @@ from monitor_data.schemas.game_systems import EncounterDifficulty
 
 logger = logging.getLogger(__name__)
 
+# neo4j_list_facts refuses a larger page.
+_FACT_PAGE = 100
+
 
 # =============================================================================
 # RESPONSE SCHEMAS
@@ -298,11 +301,19 @@ class PlotHookAgent(BaseAgent):
             List of detected Contradictions
         """
         # 1. Fetch facts for the universe
-        facts_result = await self.call_tool(
-            "neo4j_list_facts",
-            {"filters": {"universe_id": str(universe_id), "limit": 200}},
-        )
-        facts = self._parse_result(facts_result, "facts", [])
+        facts: list[dict[str, Any]] = []
+        for offset in (0, _FACT_PAGE):
+            page = self._parse_result(
+                await self.call_tool(
+                    "neo4j_list_facts",
+                    {"filters": {"universe_id": str(universe_id), "limit": _FACT_PAGE, "offset": offset}},
+                ),
+                "facts",
+                [],
+            )
+            facts.extend(page)
+            if len(page) < _FACT_PAGE:
+                break
 
         # 2. Fetch entity relationships
         entity_summaries = []

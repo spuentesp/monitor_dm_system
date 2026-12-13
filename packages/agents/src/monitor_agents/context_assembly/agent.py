@@ -29,6 +29,7 @@ from uuid import UUID
 
 from monitor_data.config import settings
 from monitor_data.schemas.llm_config import ModelRole
+from monitor_data.tenancy import acting_owner
 from monitor_data.tools.temporal_tools import get_current_facts
 
 from monitor_agents.base import BaseAgent
@@ -1547,8 +1548,13 @@ class ContextAssembly(BaseAgent):
             return {}
 
     async def _fetch_runtime_profile(self, system_name: str | None = None) -> dict[str, Any]:
-        """Fetch the freshest embedded source profile that matches the active system when possible."""
-        cache_key = self._cache_key("runtime_profile", system_name or "default")
+        """Fetch the freshest embedded source profile that matches the active system when possible.
+
+        Only from the acting owner's packs: the profile goes into the
+        narrator's context, so anyone else's would be their book in this game.
+        """
+        owner = acting_owner()
+        cache_key = self._cache_key("runtime_profile", owner or "local", system_name or "default")
         cached = self._cache_get_json(cache_key)
         if isinstance(cached, dict):
             return cached
@@ -1567,6 +1573,7 @@ class ContextAssembly(BaseAgent):
                         KnowledgePackFilter(
                             system_name=system_name,
                             status=KnowledgePackStatus.READY,
+                            owner_id=owner,
                             limit=10,
                         )
                     )
@@ -1581,6 +1588,7 @@ class ContextAssembly(BaseAgent):
                     fallback = mongodb_list_knowledge_packs(
                         KnowledgePackFilter(
                             status=KnowledgePackStatus.READY,
+                            owner_id=owner,
                             limit=20,
                         )
                     )

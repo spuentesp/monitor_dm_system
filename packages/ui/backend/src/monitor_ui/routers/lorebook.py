@@ -42,7 +42,9 @@ from monitor_data.tools.mongodb_tools.lorebook_tools import (
     mongodb_scan_lorebook,
     mongodb_update_lorebook_entry,
 )
-from monitor_ui.ownership import resource_route_guard
+from monitor_data.db.postgres import PostgresClient
+from monitor_ui.auth import Principal, get_current_user, get_postgres
+from monitor_ui.ownership import require_playable_character, resource_route_guard
 
 
 router = APIRouter(dependencies=[Depends(resource_route_guard)])
@@ -175,8 +177,12 @@ async def import_lorebook(
     character_id: str = Form(..., description="Character ID to own the imported entries"),
     file: UploadFile | None = File(None, description="SillyTavern World Info JSON file"),
     payload: str | None = Form(None, description="Raw SillyTavern World Info JSON string"),
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> dict[str, Any]:
     """Import a SillyTavern World Info JSON file or string for a character."""
+    # The router guard reads JSON bodies, not forms.
+    await require_playable_character(db, principal, character_id)
     raw: bytes | str | None = None
     if file:
         raw = await file.read()

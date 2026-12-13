@@ -99,9 +99,10 @@ def mongodb_update_entity_template(template_id: UUID, params: EntityTemplateUpda
 
     update_data = params.model_dump(exclude_unset=True)
     if not update_data:
-        res = mongodb_get_entity_template(template_id)
-    assert res
-    return res
+        current = mongodb_get_entity_template(template_id)
+        if current is None:
+            raise ValueError(f"Entity template {template_id} not found")
+        return current
 
     update_data["updated_at"] = datetime.now(UTC)
 
@@ -115,7 +116,9 @@ def mongodb_update_entity_template(template_id: UUID, params: EntityTemplateUpda
     if result.matched_count == 0:
         raise ValueError(f"Entity template {template_id} not found")
 
-    return mongodb_get_entity_template(template_id)
+    updated = mongodb_get_entity_template(template_id)
+    assert updated
+    return updated
 
 
 def mongodb_delete_entity_template(template_id: UUID) -> bool:

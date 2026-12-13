@@ -603,9 +603,9 @@ def neo4j_get_plot_thread(id: UUID) -> PlotThreadResponse | None:
         entity_ids=entity_ids,
         foreshadowing_events=foreshadowing_events,
         revelation_events=revelation_events,
-        created_at=t["created_at"],
-        updated_at=t["updated_at"],
-        resolved_at=t.get("resolved_at"),
+        created_at=_to_native_datetime(t["created_at"]),
+        updated_at=_to_native_datetime(t["updated_at"]),
+        resolved_at=_to_native_datetime(t.get("resolved_at")),
     )
 
 

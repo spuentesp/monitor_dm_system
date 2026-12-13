@@ -24,6 +24,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from monitor_agents.dspy_runtime import dspy_context_for
 from monitor_agents.ingestion import session_ingest as _session_ingest
 from monitor_data.db import mongodb as _mongodb
 from monitor_data.schemas.base import Authority, ProposalType, ProposalStatus
@@ -133,7 +134,8 @@ async def promote_character(
         f"Promoting light-RP conversation history for character '{char.get('name', character_id)}'."
     )
 
-    extraction = _session_ingest.SessionListenerModule().forward(turns=turns_text, context=context)
+    with dspy_context_for("session_listener"):
+        extraction = _session_ingest.SessionListenerModule().forward(turns=turns_text, context=context)
 
     conv_anchor = str(conv.get("conversation_id"))
     proposal_ids: list[str] = []

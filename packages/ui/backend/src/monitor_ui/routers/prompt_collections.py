@@ -29,7 +29,12 @@ from monitor_data.schemas.prompt_collections import (
     PromptCollectionVersionResponse,
 )
 from monitor_ui.auth import Principal, get_current_user, get_postgres, require_admin, is_local_mode
-from monitor_ui.ownership import require_collection_owner, require_universe_owner, resource_route_guard
+from monitor_ui.ownership import (
+    owned_world_ids,
+    require_collection_owner,
+    require_universe_owner,
+    resource_route_guard,
+)
 from monitor_data.tools.mongodb_tools.prompt_collections import (
     mongodb_create_prompt_collection,
     mongodb_delete_prompt_collection,
@@ -89,10 +94,12 @@ async def list_prompt_collections(
     principal: Principal = Depends(get_current_user),
     db: PostgresClient = Depends(get_postgres),
 ) -> PromptCollectionListResponse:
-    """List prompt collections. With universe_id the caller must own it."""
+    """List the caller's prompt collections plus the shared ones. With universe_id the caller must own it."""
     if universe_id is not None:
         await require_universe_owner(db, principal, universe_id)
+    owned = await owned_world_ids(db, principal)
     filters = PromptCollectionFilter(
+        universe_ids=None if owned is None else [UUID(i) for i in owned],
         category=category,
         system_id=system_id,
         universe_id=universe_id,

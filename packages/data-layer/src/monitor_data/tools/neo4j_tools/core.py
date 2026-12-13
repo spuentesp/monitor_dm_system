@@ -648,7 +648,7 @@ def neo4j_delete_universe(universe_id: UUID, force: bool = False) -> dict[str, A
         OPTIONAL MATCH (u)-[:HAS_SOURCE]->(s:Source)
         OPTIONAL MATCH (u)-[:HAS_AXIOM]->(a:Axiom)
         OPTIONAL MATCH (u)-[:HAS_STORY]->(st:Story)
-        OPTIONAL MATCH (u)<-[:IN_UNIVERSE]-(e)
+        OPTIONAL MATCH (u)-[:HAS_ENTITY|IN_UNIVERSE]-(e)
         WHERE e:EntityArchetype OR e:EntityInstance
         RETURN count(DISTINCT s) AS sources,
                count(DISTINCT a) AS axioms,
@@ -669,7 +669,7 @@ def neo4j_delete_universe(universe_id: UUID, force: bool = False) -> dict[str, A
         OPTIONAL MATCH (u)-[:HAS_STORY]->(story:Story)
         OPTIONAL MATCH (u)-[:HAS_STORY]->(:Story)-[:HAS_SCENE]->(scene:Scene)
         OPTIONAL MATCH (u)-[:HAS_STORY]->(:Story)-[:HAS_THREAD]->(thread:PlotThread)
-        OPTIONAL MATCH (u)<-[:IN_UNIVERSE]-(entity)
+        OPTIONAL MATCH (u)-[:HAS_ENTITY|IN_UNIVERSE]-(entity)
         WHERE entity:EntityArchetype OR entity:EntityInstance
         WITH u,
              [x IN collect(DISTINCT source) WHERE x IS NOT NULL] as sources,
@@ -1012,89 +1012,15 @@ def neo4j_fork_universe(
         },
     )
 
+    entities = client.execute_read(
+        "MATCH (:Universe {id: $source_uid})-[:HAS_ENTITY]->(e:Entity) RETURN e", {"source_uid": source_uid}
+    )
     id_map: dict[str, str] = {}
-    entities_query = """
-    MATCH (e)-[:IN_UNIVERSE]->(:Universe {id: $source_uid})
-    WHERE e:EntityInstance OR e:EntityArchetype
-    RETURN e, labels(e) as labels
-    """
-    entities = client.execute_read(entities_query, {"source_uid": source_uid})
-
-    entities_cloned = 0
     for record in entities:
         old_data = dict(record["e"])
-        old_labels = record["labels"]
-        old_id = old_data.get("id", "")
-        new_entity_id = str(uuid4())
-        id_map[old_id] = new_entity_id
-
-        entity_label = "EntityInstance"
-        if "EntityArchetype" in old_labels:
-            entity_label = "EntityArchetype"
-
-        clone_query = f"""
-        MATCH (u:Universe {{id: $new_uid}})
-        CREATE (e:{entity_label} {{
-            id: $new_id,
-            name: $name,
-            entity_type: $entity_type,
-            description: $description,
-            properties: $properties,
-            state_tags: $state_tags,
-            canon_level: $canon_level,
-            confidence: $confidence,
-            authority: $authority,
-            created_at: datetime($now)
-        }})
-        CREATE (e)-[:IN_UNIVERSE]->(u)
-        """
-        client.execute_write(
-            clone_query,
-            {
-                "new_uid": new_uid,
-                "new_id": new_entity_id,
-                "name": old_data.get("name", "Unknown"),
-                "entity_type": old_data.get("entity_type", "character"),
-                "description": old_data.get("description", ""),
-                "properties": old_data.get("properties", "{}"),
-                "state_tags": old_data.get("state_tags", []),
-                "canon_level": old_data.get("canon_level", "canon"),
-                "confidence": old_data.get("confidence", 1.0),
-                "authority": old_data.get("authority", "system"),
-                "now": now.isoformat(),
-            },
-        )
-        entities_cloned += 1
-
-    relationships_cloned = 0
-    if id_map:
-        rels_query = """
-        MATCH (e1)-[:IN_UNIVERSE]->(:Universe {id: $source_uid})
-        MATCH (e2)-[:IN_UNIVERSE]->(:Universe {id: $source_uid})
-        MATCH (e1)-[r]->(e2)
-        WHERE NOT 'Universe' IN labels(e1) AND NOT 'Universe' IN labels(e2)
-        RETURN type(r) as rel_type, e1.id as from_id, e2.id as to_id, properties(r) as props
-        """
-        rels = client.execute_read(rels_query, {"source_uid": source_uid})
-
-        for rel in rels:
-            from_new = id_map.get(rel["from_id"])
-            to_new = id_map.get(rel["to_id"])
-            if from_new and to_new:
-                rel_query = f"""
-                MATCH (e1 {{id: $from_id}})
-                MATCH (e2 {{id: $to_id}})
-                CREATE (e1)-[:`{rel["rel_type"]}` $props]->(e2)
-                """
-                client.execute_write(
-                    rel_query,
-                    {
-                        "from_id": from_new,
-                        "to_id": to_new,
-                        "props": rel["props"] or {},
-                    },
-                )
-                relationships_cloned += 1
+        id_map[old_data["id"]] = _clone_entity_into_universe(client, new_uid, old_data, now.isoformat())
+    entities_cloned = len(id_map)
+    relationships_cloned = _clone_induced_relationships(client, source_uid, id_map)
 
     return {
         "new_universe_id": str(new_universe_id),

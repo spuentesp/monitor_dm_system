@@ -140,7 +140,7 @@ def mongodb_create_knowledge_pack(params: KnowledgePackCreate) -> KnowledgePackR
         "source_document_ids": [str(d) for d in params.source_document_ids],
         "ingestion_job_id": str(params.ingestion_job_id) if params.ingestion_job_id else None,
         "tags": params.tags,
-        "parent_pack_ids": params.parent_pack_ids,
+        "parent_pack_ids": [str(p) for p in params.parent_pack_ids],
         "axioms": [a.model_dump(mode="json") for a in params.axioms],
         "entity_archetypes": [e.model_dump(mode="json") for e in params.entity_archetypes],
         "lore_facts": [f.model_dump(mode="json") for f in params.lore_facts],
@@ -263,7 +263,7 @@ def mongodb_update_knowledge_pack(pack_id: UUID, params: KnowledgePackUpdate) ->
     if getattr(params, "system_name", None) is not None:
         update_fields["system_name"] = getattr(params, "system_name", None)
     if getattr(params, "parent_pack_ids", None) is not None:
-        update_fields["parent_pack_ids"] = getattr(params, "parent_pack_ids", [])
+        update_fields["parent_pack_ids"] = [str(p) for p in getattr(params, "parent_pack_ids", [])]
 
     doc = packs_collection.find_one_and_update(
         {"pack_id": str(pack_id)},
@@ -931,7 +931,7 @@ def mongodb_pack_quality_report(
         "status": pack.status.value,
         "overall_score": completeness.overall_score,
         "overall_status": completeness.overall_status,
-        "categories": {k: v.model_dump(mode="json") for k, v in completeness.categories.model_dump().items()},
+        "categories": completeness.categories.model_dump(mode="json"),
         "recommendations": list(getattr(completeness, "recommendations", []) or []),
         "extraction": extraction,
         "publishable": not reasons,

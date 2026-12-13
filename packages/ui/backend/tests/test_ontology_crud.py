@@ -327,7 +327,7 @@ def test_list_events_passes_filters():
     uni = uuid4()
     scene = uuid4()
     with patch(f"{FACTS_TOOLS}.neo4j_list_events") as mock_list:
-        mock_list.return_value = ([_event(universe_id=uni)], 1)
+        mock_list.return_value = [_event(universe_id=uni)]
         resp = client.get(f"{BASE}/{uni}/events", params={"scene_id": str(scene), "limit": 7})
     assert resp.status_code == 200
     body = resp.json()
@@ -336,6 +336,7 @@ def test_list_events_passes_filters():
     filters = mock_list.call_args.args[0]
     assert filters.universe_id == uni
     assert filters.scene_id == scene
+    assert filters.limit == 7
 
 
 def test_update_event_success():

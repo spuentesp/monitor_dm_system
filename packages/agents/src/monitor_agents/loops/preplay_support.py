@@ -890,7 +890,12 @@ def resolve_authored_questions(
 
         for filt in (
             PromptCollectionFilter(category=category, universe_id=universe_uuid) if universe_uuid else None,
-            PromptCollectionFilter(category=category, system_id=system_id) if system_id else None,
+            # A system is shared; the collections other users bound to their worlds are not.
+            PromptCollectionFilter(
+                category=category, system_id=system_id, universe_ids=[universe_uuid] if universe_uuid else []
+            )
+            if system_id
+            else None,
         ):
             if filt is None:
                 continue

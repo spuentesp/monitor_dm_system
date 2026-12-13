@@ -65,7 +65,7 @@ from pydantic import BaseModel
 from .character_storage import get_character, set_character_avatar
 from monitor_data.db.postgres import PostgresClient
 from monitor_ui.auth import Principal, get_current_user, get_postgres, require_admin
-from monitor_ui.ownership import owned_world_ids, resource_route_guard
+from monitor_ui.ownership import owned_character_ids, owned_world_ids, resource_route_guard
 
 log = structlog.get_logger()
 
@@ -255,17 +255,22 @@ def reject_asset(asset_id: UUID, body: AssetRejectRequest | None = None) -> Gene
 
 
 @router.get("/visual-identities", response_model=list[VisualIdentity])
-def list_visual_identities(
+async def list_visual_identities(
     character_id: str | None = None,
     entity_id: UUID | None = None,
     universe_id: UUID | None = None,
     status: VisualIdentityStatus | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
 ) -> list[VisualIdentity]:
-    """List visual identities, newest first; ``status`` omitted lists all."""
+    """List the caller's visual identities, newest first; ``status`` omitted lists all."""
+    owned = await owned_world_ids(db, principal)
     return mongodb_list_visual_identities(
         VisualIdentityFilter(
+            owned_universe_ids=None if owned is None else [UUID(i) for i in owned],
+            owned_character_ids=owned_character_ids(principal),
             character_id=character_id,
             entity_id=entity_id,
             universe_id=universe_id,
