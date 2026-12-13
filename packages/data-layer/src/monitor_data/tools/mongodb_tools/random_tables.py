@@ -32,8 +32,8 @@ logger = logging.getLogger(__name__)
 
 def mongodb_create_random_table(params: RandomTableCreate) -> RandomTableResponse:
     """Create a new random table in MongoDB."""
-    # Universe-bound tables assert the acting owner; global tables (no
-    # universe) stay shared — HTTP writes for those are admin-gated.
+    # Universe-bound tables assert the acting owner. One without a universe is
+    # private to its owner unless an admin made it for everybody (is_public).
     if params.universe_id is not None:
         assert_universe_write(params.universe_id, resource="random_table")
     client = get_mongodb_client()
@@ -47,6 +47,7 @@ def mongodb_create_random_table(params: RandomTableCreate) -> RandomTableRespons
     table_doc["universe_id"] = str(params.universe_id) if params.universe_id else None
     table_doc["source_id"] = str(params.source_id) if params.source_id else None
     table_doc["game_system_id"] = str(params.game_system_id) if params.game_system_id else None
+    table_doc["owner_id"] = params.owner_id or acting_owner()
     table_doc["created_at"] = now
     table_doc["updated_at"] = now
 
@@ -63,12 +64,15 @@ def mongodb_create_random_table(params: RandomTableCreate) -> RandomTableRespons
 
 
 def mongodb_get_random_table(table_id: UUID) -> RandomTableResponse | None:
-    """Retrieve a random table by ID."""
+    """Retrieve a random table by ID; another user's private one reads as missing."""
     client = get_mongodb_client()
     collection = client.get_collection("random_tables")
 
     doc = collection.find_one({"table_id": str(table_id)})
     if not doc:
+        return None
+    owner = acting_owner()
+    if owner and not doc.get("universe_id") and not doc.get("is_public") and doc.get("owner_id") != owner:
         return None
 
     return RandomTableResponse(**doc)
@@ -84,11 +88,11 @@ def mongodb_list_random_tables(filters: RandomTableFilter) -> RandomTableListRes
         query["universe_id"] = str(filters.universe_id)
     if filters.universe_ids is not None:
         ids = [str(u) for u in filters.universe_ids]
-        query["$or"] = [
-            {"universe_id": {"$in": ids}},
-            {"universe_id": None},
-            {"universe_id": {"$exists": False}},
-        ]
+        # ``None`` also matches a missing field.
+        unbound: list[dict[str, Any]] = [{"universe_id": None}]
+        if owner := acting_owner():
+            unbound = [{"universe_id": None, "is_public": True}, {"universe_id": None, "owner_id": owner}]
+        query["$or"] = [{"universe_id": {"$in": ids}}, *unbound]
     if filters.table_type:
         query["table_type"] = filters.table_type.value
     if filters.game_system_id:

@@ -80,6 +80,7 @@ def get_game_system_doc(
         return None
     try:
         from monitor_data.db.mongodb import get_mongodb_client
+        from monitor_data.tenancy import game_system_scope
         from monitor_data.tools.mongodb_tools import mongodb_get_knowledge_pack
 
         binding = resolve_universe_system_binding(universe_id) if universe_id else {}
@@ -114,7 +115,7 @@ def get_game_system_doc(
 
         mdb = get_mongodb_client()
         col = mdb.get_collection("game_systems")
-        found = col.find_one({"system_id": resolved_system_id}, projection={"_id": 0})
+        found = col.find_one({"system_id": resolved_system_id, **game_system_scope()}, projection={"_id": 0})
         if found is not None:
             # reason: motor find_one projection Any → dict flows through the untyped `found` local; the surrounding function's dict | None return accepts Any at the call site
             return found  # type: ignore

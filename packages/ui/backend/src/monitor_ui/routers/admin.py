@@ -13,6 +13,7 @@ Every mutating action emits a structlog ``admin_action`` event with
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -31,6 +32,7 @@ from monitor_data.schemas.users import (
     normalize_login,
 )
 from monitor_data.security import hash_token
+from monitor_data.tools.mongodb_tools import mongodb_claim_unowned_rules
 
 from monitor_ui.auth import LOCAL_USER_ID, Principal, get_postgres, require_admin
 
@@ -439,6 +441,8 @@ class OwnershipBackfillResponse(BaseModel):
     owner_id: UUID
     worlds: int = 0
     multiverses: int = 0
+    game_systems: int = 0
+    random_tables: int = 0
 
 
 @router.post("/ownership/backfill", response_model=OwnershipBackfillResponse)
@@ -463,8 +467,11 @@ async def backfill_ownership(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
     claimed = await db.ownership_backfill(owner_id)
+    rules = await asyncio.to_thread(mongodb_claim_unowned_rules, owner_id)
     return OwnershipBackfillResponse(
         owner_id=owner_id,
         worlds=claimed.get("worlds", 0),
         multiverses=claimed.get("multiverses", 0),
+        game_systems=rules["game_systems"],
+        random_tables=rules["random_tables"],
     )

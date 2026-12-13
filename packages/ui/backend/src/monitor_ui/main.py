@@ -176,7 +176,8 @@ def _start_correction_reconciler() -> None:
 
 
 def _ensure_builtin_game_systems() -> None:
-    """Seed built-in game systems (incl. 'Mistlands Core') on startup.
+    """Seed built-in game systems (incl. 'Mistlands Core') on startup, and
+    give ingested ones with no recorded owner to whoever uploaded their book.
 
     Without this the systems are only seeded lazily (via playtest benchmarks),
     so on a fresh DB demo-world / quick-world look up 'Mistlands Core', find
@@ -184,9 +185,19 @@ def _ensure_builtin_game_systems() -> None:
     upsert per system), so safe to run every boot.
     """
     try:
-        from monitor_data.tools.mongodb_tools import _ensure_builtin_systems_seeded
+        from monitor_data.tools.mongodb_tools import (
+            _ensure_builtin_systems_seeded,
+            mongodb_assign_game_system_owners,
+        )
 
         _ensure_builtin_systems_seeded()
+        counts = mongodb_assign_game_system_owners()
+        if counts["unowned"]:
+            logger.warning(
+                "%d game system(s) have no owner and are hidden from every user; "
+                "POST /api/admin/ownership/backfill gives them one",
+                counts["unowned"],
+            )
     except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _ensure_builtin_game_systems)
         logger.warning("Could not seed built-in game systems on startup: %s", exc)
 

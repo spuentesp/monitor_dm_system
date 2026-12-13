@@ -187,8 +187,9 @@ Decisions and known limits:
 - `/change-log` (the History page) is **operator-only**. Entries carry no owner
   or universe, so a per-user view cannot be filtered before pagination. Per-user
   history needs a `universe_id` on entries and a backfill.
-- Game-system create, edit and delete are admin-only (systems are shared and
-  ownerless); there was no create button for regular users.
+- Game systems are private to their owner, admins included. An admin can publish
+  their own to a pool every user reads; any admin can withdraw one. Owners edit
+  and delete theirs; writing one by hand is still admin-only (2026-12-13).
 - `/modes/active` keeps one process-wide value: one user's change applies to
   everyone.
 - The world, universe and ego graphs fetch up to 1000 relationships across all

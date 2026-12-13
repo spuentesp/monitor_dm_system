@@ -54,6 +54,7 @@ from monitor_data.schemas.random_tables import RandomTableCreate, RandomTableEnt
 from monitor_data.tools.mongodb_tools import (
     mongodb_create_game_system,
     mongodb_create_random_table,
+    mongodb_document_owner,
 )
 
 logger = structlog.get_logger(__name__)
@@ -63,8 +64,12 @@ T = TypeVar("T")
 
 def _build_random_tables(
     tables: list[ExtractedRandomTable],
+    owner_id: str | None = None,
 ) -> list[UUID]:
-    """Persist extracted random tables to MongoDB and return their IDs."""
+    """Persist extracted random tables to MongoDB and return their IDs.
+
+    They hold the book's text, so they belong to whoever uploaded it.
+    """
     table_ids: list[UUID] = []
     for t in tables:
         try:
@@ -84,6 +89,7 @@ def _build_random_tables(
                     dice_formula=t.dice_formula,
                     table_type=t.table_type,
                     entries=entries,
+                    owner_id=owner_id,
                 )
             )
             table_ids.append(created.id)  # type: ignore[attr-defined]
@@ -803,7 +809,9 @@ async def save_game_system(
     npc_creation_rules = _build_npc_creation_rules(npc_data)
 
     # Build and persist random tables
-    table_ids = _build_random_tables(random_tables or [])
+    table_ids = _build_random_tables(
+        random_tables or [], owner_id=mongodb_document_owner(source_document_id) if random_tables else None
+    )
 
     # Detect a degenerate extraction BEFORE persisting — loud, not silent
     # (INGESTION_PIPELINE_AUDIT.md Finding 5).

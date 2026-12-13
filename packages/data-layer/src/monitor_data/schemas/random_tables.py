@@ -89,6 +89,8 @@ class RandomTableCreate(BaseModel):
     entries: list[RandomTableEntry] = Field(min_length=1, description="Table entries (at least one required)")
     source_id: UUID | None = Field(None, description="Source document this table was extracted from")
     game_system_id: UUID | None = Field(None, description="Game system this table applies to (if system-specific)")
+    owner_id: str | None = Field(None, description="User a table without a universe belongs to")
+    is_public: bool = Field(default=False, description="A table without a universe that every user can read")
 
 
 class RandomTableUpdate(BaseModel):
@@ -115,6 +117,8 @@ class RandomTableResponse(BaseModel):
     entries: list[RandomTableEntry]
     source_id: UUID | None = None
     game_system_id: UUID | None = None
+    owner_id: str | None = None
+    is_public: bool = False
     created_at: datetime
     updated_at: datetime | None = None
 

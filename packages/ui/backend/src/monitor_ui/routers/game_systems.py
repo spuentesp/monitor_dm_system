@@ -16,10 +16,10 @@ from monitor_data.tools.mongodb_tools import (
     mongodb_update_game_system,
 )
 
-from .entities import _build_game_system_create, _build_game_system_update
+from .entities import _build_game_system_create, _build_game_system_update, system_sharing
 from .entities_schemas import RPGSystemCreateRequest, RPGSystemUpdateRequest
-from monitor_ui.auth import Principal, require_admin
-from monitor_ui.ownership import resource_route_guard
+from monitor_ui.auth import Principal, get_current_user, require_admin
+from monitor_ui.ownership import refuse_if_borrowed, require_game_system_editor, resource_route_guard
 
 from .ingest_shared import db_op, validate_uuid
 
@@ -49,6 +49,7 @@ def _system_to_dict(system) -> dict:  # type: ignore
         ),
         "source_document_id": (str(system.source_document_id) if system.source_document_id else None),
         "is_builtin": system.is_builtin,
+        **system_sharing(system),
         "created_at": system.created_at.isoformat(),
         "updated_at": system.updated_at.isoformat() if system.updated_at else None,
         "rule_count": len(system.rules),
@@ -67,6 +68,7 @@ def _system_summary(system) -> dict:  # type: ignore
         "description": system.description,
         "version": system.version,
         "is_builtin": system.is_builtin,
+        **system_sharing(system),
         "source_document_id": (str(system.source_document_id) if system.source_document_id else None),
         "rule_count": len(system.rules),
         "attribute_count": len(system.attributes),
@@ -154,10 +156,11 @@ async def create_system(body: RPGSystemCreateRequest, _admin: Principal = Depend
 
 @router.put("/systems/{system_id}")
 async def update_system(
-    system_id: str, body: RPGSystemUpdateRequest, _admin: Principal = Depends(require_admin)
+    system_id: str, body: RPGSystemUpdateRequest, principal: Principal = Depends(get_current_user)
 ) -> dict[str, Any]:
     """Targeted field patch on a game system (name, rules, attributes, …)."""
     uid = validate_uuid(system_id, "system_id")
+    await require_game_system_editor(principal, system_id)
     try:
         updated = await asyncio.to_thread(mongodb_update_game_system, uid, _build_game_system_update(body))
     except ValueError as exc:
@@ -166,9 +169,11 @@ async def update_system(
 
 
 @router.delete("/systems/{system_id}", status_code=204)
-async def delete_system(system_id: str, _admin: Principal = Depends(require_admin)) -> None:
-    """Delete a game system. Builtin systems are rejected by the data layer."""
+async def delete_system(system_id: str, force: bool = False, principal: Principal = Depends(get_current_user)) -> None:
+    """Delete a game system. 409 while other users play with it, unless ``force``."""
     uid = validate_uuid(system_id, "system_id")
+    await require_game_system_editor(principal, system_id)
+    await refuse_if_borrowed(principal, system_id, force=force)
     try:
         await asyncio.to_thread(mongodb_delete_game_system, uid)
     except ValueError as exc:

@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import structlog
 
 from monitor_data.schemas.entities import LevelUpResponse, LevelUpRequest, DowntimeResponse
-from monitor_data.tenancy import OwnerViolationError
+from monitor_data.tenancy import OwnerViolationError, acting_owner, game_system_scope
 from monitor_data.usage import QuotaExceededError
 from monitor_agents.services.entity_service import EntityProgressionService
 
@@ -52,7 +52,9 @@ from monitor_data.schemas.game_systems import (
 from monitor_data.schemas.relationships import RelationshipUpdate
 from monitor_data.tools.mongodb_tools import (
     mongodb_create_game_system,
+    mongodb_get_game_system,
     mongodb_delete_game_system,
+    mongodb_set_game_system_public,
     mongodb_update_game_system,
 )
 from pydantic import BaseModel
@@ -72,7 +74,9 @@ from monitor_ui.ownership import (
     owned_entity_ids,
     owned_world_ids,
     require_character_owner,
+    refuse_if_borrowed,
     require_entities_owner,
+    require_game_system_editor,
     require_universe_owner,
     resource_route_guard,
 )
@@ -233,6 +237,17 @@ async def _query_npcs(
         return [], 0
 
 
+def _is_mine(is_builtin: bool, owner_id: str | None) -> bool:
+    """Whether the caller owns a system. Local mode has one user, who owns all of them."""
+    owner = acting_owner()
+    return not is_builtin and (owner is None or owner_id == owner)
+
+
+def system_sharing(system: GameSystemResponse) -> dict[str, bool]:
+    """Who can see a system, without naming its owner."""
+    return {"is_public": system.is_public, "is_mine": _is_mine(system.is_builtin, system.owner_id)}
+
+
 async def _query_systems() -> list[RPGSystem]:
     """Query MongoDB for RPG system definitions."""
     try:
@@ -242,7 +257,7 @@ async def _query_systems() -> list[RPGSystem]:
         client: AsyncIOMotorClient = AsyncIOMotorClient(_settings.mongodb_uri, serverSelectionTimeoutMS=2000)  # type: ignore
         db = client[_settings.mongodb_database]
         coll = db["game_systems"]
-        docs = await coll.find({}).to_list(length=100)
+        docs = await coll.find(game_system_scope()).to_list(length=500)
         client.close()
 
         systems = []
@@ -318,6 +333,8 @@ async def _query_systems() -> list[RPGSystem]:
                     resources=resources,
                     rules=rules,
                     is_builtin=doc.get("is_builtin", False),
+                    is_public=bool(doc.get("is_public")),
+                    is_mine=_is_mine(doc.get("is_builtin", False), doc.get("owner_id")),
                     source_document_id=doc.get("source_document_id"),
                     character_count=0,
                     session_count=0,
@@ -808,6 +825,7 @@ def _rpg_system_from_response(system: GameSystemResponse) -> RPGSystem:
             for r in system.rules
         ],
         is_builtin=system.is_builtin,
+        **system_sharing(system),
         source_document_id=str(system.source_document_id) if system.source_document_id else None,
         character_count=0,
         session_count=0,
@@ -832,11 +850,14 @@ async def create_system(body: RPGSystemCreateRequest) -> RPGSystem:
     return _rpg_system_from_response(created)
 
 
-# Game systems are shared, ownerless documents: editing or deleting one
-# changes it for every user, so these mirror /api/systems (admin-only).
-@router.put("/systems/{system_id}", response_model=RPGSystem, dependencies=[Depends(require_admin)])
-async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSystem:
+# A system is private to its owner, who edits and deletes it. Admins can publish
+# their own for everybody to read (DL-20).
+@router.put("/systems/{system_id}", response_model=RPGSystem)
+async def update_system(
+    system_id: str, body: RPGSystemUpdateRequest, principal: Principal = Depends(get_current_user)
+) -> RPGSystem:
     uid = validate_uuid(system_id, "system id")
+    await require_game_system_editor(principal, system_id)
 
     try:
         updated = await asyncio.to_thread(mongodb_update_game_system, uid, _build_game_system_update(body))
@@ -845,10 +866,44 @@ async def update_system(system_id: str, body: RPGSystemUpdateRequest) -> RPGSyst
     return _rpg_system_from_response(updated)
 
 
-@router.delete("/systems/{system_id}", status_code=204, dependencies=[Depends(require_admin)])
-async def delete_system(system_id: str) -> None:
-    """Delete a game system from MongoDB."""
+class SystemVisibilityRequest(BaseModel):
+    """Whether a game system is in the public pool."""
+
+    is_public: bool
+
+
+@router.put("/systems/{system_id}/visibility", response_model=RPGSystem, dependencies=[Depends(require_admin)])
+async def set_system_visibility(
+    system_id: str,
+    body: SystemVisibilityRequest,
+    force: bool = False,
+    principal: Principal = Depends(get_current_user),
+) -> RPGSystem:
+    """Put a game system in the public pool, or take it out (admins only).
+
+    An admin publishes their own systems only. Any admin can withdraw a public
+    one, so the pool does not depend on who published it; it goes back to being
+    private to its owner. 409 while other users play with it, unless ``force``.
+    """
     uid = validate_uuid(system_id, "system id")
+    system = await asyncio.to_thread(mongodb_get_game_system, uid)
+    if system is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not body.is_public:
+        await refuse_if_borrowed(principal, system_id, force=force)
+    try:
+        updated = await asyncio.to_thread(mongodb_set_game_system_public, uid, body.is_public)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _rpg_system_from_response(updated)
+
+
+@router.delete("/systems/{system_id}", status_code=204)
+async def delete_system(system_id: str, force: bool = False, principal: Principal = Depends(get_current_user)) -> None:
+    """Delete a game system. 409 while other users play with it, unless ``force``."""
+    uid = validate_uuid(system_id, "system id")
+    await require_game_system_editor(principal, system_id)
+    await refuse_if_borrowed(principal, system_id, force=force)
     try:
         await asyncio.to_thread(mongodb_delete_game_system, uid)
     except ValueError as exc:

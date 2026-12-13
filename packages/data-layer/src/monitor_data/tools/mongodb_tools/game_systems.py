@@ -32,7 +32,9 @@ from monitor_data.tenancy import (
     assert_rule_override_write,
     assert_scene_write,
     assert_story_write,
+    game_system_scope,
 )
+from monitor_data.tools.mongodb_tools.documents import mongodb_document_owner
 
 # =============================================================================
 # GAME SYSTEMS & RULES (DL-20)
@@ -169,10 +171,10 @@ def mongodb_create_game_system(params: GameSystemCreate) -> GameSystemResponse:
         "hand_authored": params.hand_authored,
         "needs_review": params.needs_review,
         "degenerate_reason": params.degenerate_reason,
-        # UX-1: stamp the acting owner so later writes can be owner-checked.
-        # No owner in context (ingestion workers, scripts) leaves this None —
-        # ownerless systems stay shared (see assert_game_system_write).
-        "owner_id": str(owner) if (owner := acting_owner()) else None,
+        # A system is private to this owner until an admin publishes it. Ingest
+        # workers have no acting owner: the book's uploader is the owner there.
+        "owner_id": acting_owner() or mongodb_document_owner(params.source_document_id),
+        "is_public": False,
     }
 
     if existing_doc:
@@ -181,6 +183,7 @@ def mongodb_create_game_system(params: GameSystemCreate) -> GameSystemResponse:
         # Never re-stamp away an existing owner during name+source dedup.
         if existing_doc.get("owner_id"):
             system_doc["owner_id"] = existing_doc["owner_id"]
+        system_doc["is_public"] = bool(existing_doc.get("is_public"))
         systems_collection.replace_one({"system_id": str(system_id)}, system_doc)
     else:
         system_doc["created_at"] = now
@@ -209,6 +212,8 @@ def mongodb_create_game_system(params: GameSystemCreate) -> GameSystemResponse:
         npc_creation_rules=params.npc_creation_rules,
         source_document_id=params.source_document_id,
         is_builtin=False,
+        owner_id=system_doc["owner_id"],
+        is_public=system_doc["is_public"],
         hand_authored=params.hand_authored,
         needs_review=params.needs_review,
         degenerate_reason=params.degenerate_reason,
@@ -217,26 +222,7 @@ def mongodb_create_game_system(params: GameSystemCreate) -> GameSystemResponse:
     )
 
 
-def mongodb_get_game_system(system_id: UUID) -> GameSystemResponse | None:
-    """
-    Get a game system by ID.
-
-    Args:
-        system_id: Game system UUID
-
-    Returns:
-        GameSystemResponse or None if not found
-    """
-    # Ensure builtin systems are seeded
-    _ensure_builtin_systems_seeded()
-
-    mongodb = get_mongodb_client()
-    systems_collection = mongodb.get_collection("game_systems")
-
-    system_doc = systems_collection.find_one({"system_id": str(system_id)})
-    if not system_doc:
-        return None
-
+def _doc_to_game_system(system_doc: dict[str, Any]) -> GameSystemResponse:
     return GameSystemResponse(
         id=UUID(system_doc["system_id"]),
         name=system_doc["name"],
@@ -265,6 +251,8 @@ def mongodb_get_game_system(system_id: UUID) -> GameSystemResponse | None:
         ),
         source_document_id=(UUID(system_doc["source_document_id"]) if system_doc.get("source_document_id") else None),
         is_builtin=system_doc["is_builtin"],
+        owner_id=system_doc.get("owner_id"),
+        is_public=bool(system_doc.get("is_public")),
         hand_authored=system_doc.get("hand_authored", False),
         needs_review=system_doc.get("needs_review", False),
         degenerate_reason=system_doc.get("degenerate_reason"),
@@ -273,9 +261,34 @@ def mongodb_get_game_system(system_id: UUID) -> GameSystemResponse | None:
     )
 
 
+def mongodb_get_game_system(system_id: UUID) -> GameSystemResponse | None:
+    """
+    Get a game system by ID.
+
+    With an acting owner, another user's private system reads as missing.
+
+    Args:
+        system_id: Game system UUID
+
+    Returns:
+        GameSystemResponse or None if not found
+    """
+    # Ensure builtin systems are seeded
+    _ensure_builtin_systems_seeded()
+
+    mongodb = get_mongodb_client()
+    systems_collection = mongodb.get_collection("game_systems")
+
+    system_doc = systems_collection.find_one({"system_id": str(system_id), **game_system_scope()})
+    if not system_doc:
+        return None
+
+    return _doc_to_game_system(system_doc)
+
+
 def mongodb_list_game_systems(include_builtin: bool = True, limit: int = 50, offset: int = 0) -> GameSystemListResponse:
     """
-    List game systems with optional filtering.
+    List the game systems the acting owner may see, with optional filtering.
 
     Args:
         include_builtin: Whether to include built-in systems
@@ -292,7 +305,7 @@ def mongodb_list_game_systems(include_builtin: bool = True, limit: int = 50, off
     systems_collection = mongodb.get_collection("game_systems")
 
     # Build query
-    query = {}
+    query: dict[str, Any] = game_system_scope()
     if not include_builtin:
         query["is_builtin"] = False
 
@@ -304,39 +317,7 @@ def mongodb_list_game_systems(include_builtin: bool = True, limit: int = 50, off
         systems_collection.find(query).sort("name", 1).skip(offset).limit(limit)  # Alphabetical
     )
 
-    systems = [
-        GameSystemResponse(
-            id=UUID(doc["system_id"]),
-            name=doc["name"],
-            description=doc["description"],
-            version=doc.get("version"),
-            core_mechanic=CoreMechanic(**doc["core_mechanic"]),
-            attributes=[AttributeDefinition(**attr) for attr in doc.get("attributes", [])],
-            skills=[SkillDefinition(**skill) for skill in doc.get("skills", [])],
-            resources=[ResourceDefinition(**res) for res in doc.get("resources", [])],
-            custom_dice=doc.get("custom_dice", {}),
-            rules=[GameRule(**r) for r in doc.get("rules", [])],
-            agendas=doc.get("agendas", []),
-            topologies=doc.get("topologies", []),
-            character_profiles=doc.get("character_profiles", []),
-            generation_templates=doc.get("generation_templates", []),
-            character_creation=(
-                CharacterCreationProcedure(**doc["character_creation"]) if doc.get("character_creation") else None
-            ),
-            npc_stat_blocks=[NPCStatBlock(**b) for b in doc.get("npc_stat_blocks", [])],
-            npc_creation_rules=(
-                NPCCreationRules(**doc["npc_creation_rules"]) if doc.get("npc_creation_rules") else None
-            ),
-            source_document_id=(UUID(doc["source_document_id"]) if doc.get("source_document_id") else None),
-            is_builtin=doc["is_builtin"],
-            hand_authored=doc.get("hand_authored", False),
-            needs_review=doc.get("needs_review", False),
-            degenerate_reason=doc.get("degenerate_reason"),
-            created_at=doc["created_at"],
-            updated_at=doc.get("updated_at"),
-        )
-        for doc in systems_docs
-    ]
+    systems = [_doc_to_game_system(doc) for doc in systems_docs]
 
     return GameSystemListResponse(
         systems=systems,
@@ -449,6 +430,71 @@ def mongodb_delete_game_system(system_id: UUID) -> None:
     assert_game_system_write(system_id, resource="game_system")
 
     systems_collection.delete_one({"system_id": str(system_id)})
+
+
+def mongodb_set_game_system_public(system_id: UUID, public: bool) -> GameSystemResponse:
+    """Put a system in the pool every user can read, or take it out (DL-20).
+
+    Who may call this is the router's check: publishing takes an admin who owns
+    the system, withdrawing takes its owner or any admin.
+
+    Raises:
+        ValueError: If the system is missing, built-in, or has no owner to go back to
+    """
+    systems_collection = get_mongodb_client().get_collection("game_systems")
+    system_doc = systems_collection.find_one({"system_id": str(system_id)})
+    if not system_doc:
+        raise ValueError(f"Game system {system_id} not found")
+    if system_doc["is_builtin"]:
+        raise ValueError("Built-in game systems are always public")
+    if public:
+        assert_game_system_write(system_id, resource="game_system")
+    systems_collection.update_one(
+        {"system_id": str(system_id)}, {"$set": {"is_public": public, "updated_at": datetime.now(UTC)}}
+    )
+    return _doc_to_game_system({**system_doc, "is_public": public})
+
+
+def mongodb_count_game_system_borrowers(system_id: UUID) -> int:
+    """How many users other than the owner have packs or chats on this system."""
+    mongodb = get_mongodb_client()
+    sid = str(system_id)
+    system_doc = mongodb.get_collection("game_systems").find_one({"system_id": sid}, {"owner_id": 1}) or {}
+    users = {
+        *mongodb.get_collection("knowledge_packs").distinct("owner_id", {"game_system_id": sid}),
+        *mongodb.get_collection("chat_sessions").distinct("owner_id", {"system_id": sid}),
+    }
+    return len({str(u) for u in users if u} - {str(system_doc.get("owner_id"))})
+
+
+def mongodb_assign_game_system_owners() -> dict[str, int]:
+    """Give systems ingested before they carried an owner to their book's uploader.
+
+    Idempotent. A system whose book names nobody keeps no owner and stays
+    hidden until an admin runs the ownership backfill.
+    """
+    systems_collection = get_mongodb_client().get_collection("game_systems")
+    assigned = unowned = 0
+    for doc in systems_collection.find({"is_builtin": {"$ne": True}, "owner_id": None}):
+        owner = mongodb_document_owner(doc.get("source_document_id"))
+        if owner is None:
+            unowned += 1
+            continue
+        systems_collection.update_one({"system_id": doc["system_id"], "owner_id": None}, {"$set": {"owner_id": owner}})
+        assigned += 1
+    return {"assigned": assigned, "unowned": unowned}
+
+
+def mongodb_claim_unowned_rules(owner_id: UUID | str) -> dict[str, int]:
+    """Give every system and system-wide random table with no owner to one user (SYS-6)."""
+    mongodb = get_mongodb_client()
+    systems = mongodb.get_collection("game_systems").update_many(
+        {"is_builtin": {"$ne": True}, "owner_id": None}, {"$set": {"owner_id": str(owner_id)}}
+    )
+    tables = mongodb.get_collection("random_tables").update_many(
+        {"universe_id": None, "owner_id": None, "is_public": {"$ne": True}}, {"$set": {"owner_id": str(owner_id)}}
+    )
+    return {"game_systems": systems.modified_count, "random_tables": tables.modified_count}
 
 
 def mongodb_create_rule_override(params: RuleOverrideCreate) -> RuleOverrideResponse:

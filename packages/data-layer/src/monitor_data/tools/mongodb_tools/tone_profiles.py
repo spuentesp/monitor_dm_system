@@ -27,6 +27,7 @@ from monitor_data.schemas.tone_profiles import (
     ToneProfileResponse,
     ToneProfileUpdate,
 )
+from monitor_data.tenancy import acting_owner
 
 # =============================================================================
 # INTERNAL HELPERS
@@ -49,6 +50,26 @@ def _convert_tone_profile_doc(doc: dict[str, Any]) -> ToneProfileResponse:
         created_at=doc["created_at"],
         updated_at=doc.get("updated_at"),
     )
+
+
+def _visible_profiles() -> dict[str, Any]:
+    """Mongo predicate for the profiles the acting owner may see.
+
+    Built-in and admin-made ones are for everybody. One taken from a pack quotes
+    that pack's book, so only its owner sees it: otherwise another user's
+    instructions would show up in the picker and could steer the narrator.
+    """
+    owner = acting_owner()
+    if owner is None:
+        return {}
+    packs = get_mongodb_client()["knowledge_packs"].distinct("pack_id", {"owner_id": owner})
+    return {
+        "$or": [
+            {"owner_id": owner},
+            {"owner_id": None, "pack_id": None},
+            {"owner_id": None, "pack_id": {"$in": [str(p) for p in packs]}},
+        ]
+    }
 
 
 # =============================================================================
@@ -81,6 +102,7 @@ def mongodb_create_tone_profile(params: ToneProfileCreate) -> ToneProfileRespons
         "language": params.language,
         "pack_id": str(params.pack_id) if params.pack_id else None,
         "is_builtin": params.is_builtin,
+        "owner_id": params.owner_id,
         "example_output": params.example_output,
         "created_at": datetime.now(UTC).isoformat(),
     }
@@ -102,7 +124,7 @@ def mongodb_get_tone_profile(profile_id: UUID) -> ToneProfileResponse | None:
         ToneProfileResponse if found, None otherwise.
     """
     client = get_mongodb_client()
-    doc = client["tone_profiles"].find_one({"profile_id": str(profile_id)})
+    doc = client["tone_profiles"].find_one({"profile_id": str(profile_id), **_visible_profiles()})
     if not doc:
         return None
     return _convert_tone_profile_doc(doc)
@@ -134,7 +156,7 @@ def mongodb_list_tone_profiles(
     """
     client = get_mongodb_client()
 
-    query: dict[str, Any] = {}
+    query: dict[str, Any] = _visible_profiles()
     if pack_id:
         query["pack_id"] = str(pack_id)
     if category:
@@ -257,7 +279,7 @@ def mongodb_get_tone_profiles_batch(profile_ids: list[UUID]) -> list[ToneProfile
         return []
 
     client = get_mongodb_client()
-    query = {"profile_id": {"$in": [str(pid) for pid in profile_ids]}}
+    query = {"profile_id": {"$in": [str(pid) for pid in profile_ids]}, **_visible_profiles()}
     cursor = client["tone_profiles"].find(query)
 
     return [_convert_tone_profile_doc(doc) for doc in cursor]

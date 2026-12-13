@@ -31,6 +31,8 @@ def test_get_game_systems():
             description="desc",
             version="1",
             is_builtin=False,
+            owner_id=None,
+            is_public=False,
             source_document_id=None,
             rules=[],
             attributes=[],

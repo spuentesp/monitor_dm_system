@@ -7,8 +7,10 @@ import {
   BookOpen,
   ChevronRight,
   Dices,
+  Globe,
   Layers,
   Loader2,
+  Lock,
   RotateCcw,
   Shield,
   Swords,
@@ -20,7 +22,8 @@ import {
   Dice1,
   Star,
 } from "lucide-react";
-import { authApi, entitiesApi } from "@/lib/api";
+import { ApiError, authApi, entitiesApi } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { Character, RPGSystem, RuleInfo, AttributeInfo, SkillInfo, ResourceInfo } from "@/lib/types";
 import { cn, truncate } from "@/lib/utils";
 import { ENTITY_KEYS } from "@/lib/query-keys";
@@ -44,15 +47,19 @@ function SystemItem({
   active,
   onClick,
   onDelete,
-  canDelete,
+  onSetPublic,
+  isAdmin,
 }: {
   system: RPGSystem;
   active: boolean;
   onClick: () => void;
-  onDelete: (id: string) => void;
-  /** Systems are shared by every user; only admins may delete them. */
-  canDelete: boolean;
+  onDelete: () => void;
+  onSetPublic: (isPublic: boolean) => void;
+  isAdmin: boolean;
 }) {
+  // Mirrors the server: you edit what is yours, and the public pool is the admins'.
+  const canDelete = system.is_mine && (!system.is_public || isAdmin);
+  const canSetPublic = isAdmin && (system.is_mine || system.is_public);
   return (
     <button
       onClick={onClick}
@@ -83,6 +90,11 @@ function SystemItem({
             {system.is_builtin && (
               <span className="text-[10px] tag-amber whitespace-nowrap">built-in</span>
             )}
+            {!system.is_builtin && (
+              <span className={cn("text-[10px] whitespace-nowrap", system.is_public ? "tag-cyan" : "tag-dim")}>
+                {system.is_public ? "public" : "private"}
+              </span>
+            )}
             {system.needs_review && (
               <span className="text-[10px] tag-red whitespace-nowrap" title={system.degenerate_reason ?? undefined}>
                 needs review
@@ -94,10 +106,20 @@ function SystemItem({
           </div>
         </div>
         <div className="flex items-center gap-1">
+          {!system.is_builtin && canSetPublic && (
+            <span
+              role="button"
+              onClick={(e) => { e.stopPropagation(); onSetPublic(!system.is_public); }}
+              className="p-1 rounded text-slate-700 hover:text-cyan-400 transition-colors opacity-0 group-hover:opacity-100"
+              title={system.is_public ? "Make private" : "Make public"}
+            >
+              {system.is_public ? <Lock className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
+            </span>
+          )}
           {!system.is_builtin && canDelete && (
             <span
               role="button"
-              onClick={(e) => { e.stopPropagation(); if (window.confirm(`Delete "${system.name}"?`)) onDelete(system.id); }}
+              onClick={(e) => { e.stopPropagation(); onDelete(); }}
               className="p-1 rounded text-slate-700 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100"
               title="Delete system"
             >
@@ -610,23 +632,61 @@ const SYSTEM_TABS = [
 
 type TabId = typeof SYSTEM_TABS[number]["id"];
 
+interface PendingChange {
+  kind: "delete" | "publish" | "withdraw";
+  system: RPGSystem;
+  /** The server's account of who else uses it, once it has refused. */
+  conflict?: string;
+}
+
+const CHANGE_COPY = {
+  delete: { title: "Delete system", message: "This cannot be undone.", confirm: "Delete", icon: Trash2 },
+  publish: {
+    title: "Make public",
+    message: "Every user will be able to read it and play with it. Only you can edit it.",
+    confirm: "Make public",
+    icon: Globe,
+  },
+  withdraw: {
+    title: "Make private",
+    message: "Only its owner will see it.",
+    confirm: "Make private",
+    icon: Lock,
+  },
+} as const;
+
 export default function SystemsPage() {
   const qc = useQueryClient();
   const [activeSystemId, setActiveSystemId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabId>("overview");
 
   const { data: systems = [], isLoading } = useSystems();
-  // Unknown (still loading / not resolvable) keeps the button: the server enforces it.
   const me = useQuery({ queryKey: ["auth", "me"], queryFn: authApi.me, staleTime: 60_000 });
-  const canDelete = me.data?.user ? Boolean(me.data.user.is_admin) : true;
+  const isAdmin = Boolean(me.data?.user?.is_admin);
 
-  const deleteSystem = useMutation({
-    mutationFn: entitiesApi.deleteSystem,
-    onSuccess: (_data, deletedId) => {
+  const [pending, setPending] = useState<PendingChange | null>(null);
+  const applyChange = useMutation({
+    // A conflict already shown means the user has read who it affects.
+    mutationFn: async ({ kind, system, conflict }: PendingChange) => {
+      const opts = { force: Boolean(conflict) };
+      if (kind === "delete") await entitiesApi.deleteSystem(system.id, opts);
+      else await entitiesApi.setSystemVisibility(system.id, kind === "publish", opts);
+    },
+    onSuccess: (_data, { kind, system }) => {
       qc.invalidateQueries({ queryKey: ENTITY_KEYS.systems });
-      if (activeSystemId === deletedId) setActiveSystemId(null);
+      if (kind === "delete" && activeSystemId === system.id) setActiveSystemId(null);
+      setPending(null);
+    },
+    onError: (err, change) => {
+      if (err instanceof ApiError && err.status === 409) setPending({ ...change, conflict: err.message });
     },
   });
+  const failure =
+    applyChange.error instanceof ApiError && applyChange.error.status === 409 ? null : applyChange.error;
+  const ask = (kind: PendingChange["kind"], system: RPGSystem) => {
+    applyChange.reset();
+    setPending({ kind, system });
+  };
 
   const activeSystem = systems.find((s) => s.id === activeSystemId);
 
@@ -659,8 +719,9 @@ export default function SystemsPage() {
               system={s}
               active={activeSystemId === s.id}
               onClick={() => { setActiveSystemId(s.id); setTab("overview"); }}
-              onDelete={(id) => deleteSystem.mutate(id)}
-              canDelete={canDelete}
+              onDelete={() => ask("delete", s)}
+              onSetPublic={(isPublic) => ask(isPublic ? "publish" : "withdraw", s)}
+              isAdmin={isAdmin}
             />
           ))}
         </div>
@@ -727,6 +788,20 @@ export default function SystemsPage() {
           </>
         )}
       </div>
+      {pending && (
+        <ConfirmDialog
+          title={`${CHANGE_COPY[pending.kind].title}: ${pending.system.name}`}
+          icon={CHANGE_COPY[pending.kind].icon}
+          message={pending.conflict ?? CHANGE_COPY[pending.kind].message}
+          confirmLabel={pending.conflict ? `${CHANGE_COPY[pending.kind].confirm} anyway` : CHANGE_COPY[pending.kind].confirm}
+          danger={pending.kind !== "publish"}
+          busy={applyChange.isPending}
+          onConfirm={() => applyChange.mutate(pending)}
+          onClose={() => setPending(null)}
+        >
+          {failure && <p className="text-xs text-red-400">{failure.message}</p>}
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

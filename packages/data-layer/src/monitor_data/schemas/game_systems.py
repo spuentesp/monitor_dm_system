@@ -866,6 +866,8 @@ class GameSystemResponse(BaseModel):
     random_tables: list[UUID] = Field(default_factory=list)
     source_document_id: UUID | None = None
     is_builtin: bool
+    owner_id: str | None = Field(None, description="The user it belongs to; None for built-in systems")
+    is_public: bool = Field(default=False, description="Published by an admin for every user to read")
     hand_authored: bool = Field(default=False)
     needs_review: bool = Field(default=False)
     degenerate_reason: str | None = None

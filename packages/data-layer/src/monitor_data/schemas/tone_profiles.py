@@ -37,6 +37,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class ToneProfileCreate(BaseModel):
     """Request to create a Tone Profile."""
 
+    owner_id: str | None = Field(None, description="Set for a profile taken from a user's pack; None = for everybody")
+
     name: str = Field(
         ...,
         min_length=1,
