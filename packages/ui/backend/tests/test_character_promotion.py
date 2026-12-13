@@ -16,6 +16,17 @@ pytestmark = pytest.mark.usefixtures("local_auth_mode")
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def model_contexts(monkeypatch):
+    """The extraction runs inside the configured model's context: without one
+    DSPy refuses with "No LM is loaded" and every promotion was a 500."""
+    from monitor_ui.routers import character_promotion
+
+    opened = MagicMock()
+    monkeypatch.setattr(character_promotion, "dspy_context_for", opened)
+    return opened
+
+
 def _fake_listener(events=None, lore=None, threads=None) -> MagicMock:
     listener = MagicMock()
     extraction = MagicMock()
@@ -52,7 +63,7 @@ def _character_doc() -> dict:
     }
 
 
-def test_promote_emits_proposals_for_each_kind():
+def test_promote_emits_proposals_for_each_kind(model_contexts):
     """Events, lore, and threads each become a ProposedChange; counts match."""
     fake_event = MagicMock(
         statement="Kael drew the silvered blade.",
@@ -79,6 +90,7 @@ def test_promote_emits_proposals_for_each_kind():
             json={"context": "A friendly chat"},
         )
 
+    assert model_contexts.called
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["character_id"] == "char-1"

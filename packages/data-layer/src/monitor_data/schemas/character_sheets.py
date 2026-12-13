@@ -193,6 +193,7 @@ class CharacterSheetFilter(BaseModel):
     """Filter for listing character sheets."""
 
     entity_id: UUID | None = Field(None, description="Get all sheets for a character")
+    entity_ids: list[UUID] | None = Field(None, description="Only sheets of these entities. None = unscoped")
     game_system_id: UUID | None = Field(None, description="Get sheets for a specific generic library system")
     system_source_type: str | None = None
     system_source_id: str | None = None

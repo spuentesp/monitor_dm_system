@@ -626,8 +626,9 @@ def test_assets_all(mock_all_dbs):
 
             return self
 
-        async def __aiter__(self):
-            for i in range(self.n):
+        # pymongo's cursor iterates synchronously; an async fake hid a crash.
+        def __iter__(self):
+            for _ in range(self.n):
                 yield {"_id": "foo", "object_key": "bar"}
 
     mock_mongo = mock_all_dbs["mongo"].return_value

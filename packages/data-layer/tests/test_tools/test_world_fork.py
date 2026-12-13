@@ -118,7 +118,7 @@ def test_clone_collection_scrolls_and_upserts(monkeypatch):
             config=MagicMock(params=MagicMock(vectors={"dense": MagicMock(size=2, distance="Cosine")}))
         )
     )
-    fake_client.collection_exists = AsyncMock(return_value=False)
+    fake_client.collection_exists = AsyncMock(side_effect=lambda name: name == "src_coll")
     fake_client.create_collection = AsyncMock()
     fake_client.delete_collection = AsyncMock()
     # two pages then end (offset None)
@@ -139,6 +139,20 @@ def test_clone_collection_scrolls_and_upserts(monkeypatch):
     assert fake_client.upsert.await_count == 2
     # batch clamped to 1024
     assert fake_client.scroll.await_args_list[0].kwargs["limit"] == 1024
+
+
+@pytest.mark.unit
+def test_a_world_without_vectors_still_forks(monkeypatch):
+    """Nothing was embedded in it, so its collection never existed."""
+    fake_client = MagicMock()
+    fake_client.collection_exists = AsyncMock(return_value=False)
+    fake_client.create_collection = AsyncMock()
+    qdrant = MagicMock()
+    qdrant.get_client.return_value = fake_client
+    monkeypatch.setattr(qdrant_tools, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(qdrant_tools, "run_sync", _run)
+    assert qdrant_tools.qdrant_clone_collection("src", "dst")["points_copied"] == 0
+    fake_client.create_collection.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

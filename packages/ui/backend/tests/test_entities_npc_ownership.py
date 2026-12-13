@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -366,7 +367,19 @@ class TestBodyKeysAreWiredToTheirResolvers:
 
             return deny
 
-        for name in ("require_pack_owner", "require_proposal_owner", "require_playable_character", "require_conversation_owner"):
+        for name in (
+            "require_pack_owner",
+            "require_proposal_owner",
+            "require_playable_character",
+            "require_conversation_owner",
+            "require_story_owner",
+            "require_scene_owner",
+            "require_party_owner",
+            "require_template_owner",
+            "require_entities_owner",
+            "require_random_table_id_owner",
+            "require_collection_owner",
+        ):
             monkeypatch.setattr(own, name, make(name))
         return c, seen
 
@@ -394,6 +407,128 @@ class TestBodyKeysAreWiredToTheirResolvers:
         conv = str(uuid4())
         r = c.post("/api/image/scene", json={"conversation_id": conv}, headers=_csrf(c))
         assert r.status_code == 404 and seen[-1] == ("require_conversation_owner", conv)
+
+    def test_tables_a_roll_would_follow(self, refused):
+        c, seen = refused
+        sub = str(uuid4())
+        body = {"name": "t", "entries": [{"min": 1, "max": 1, "value": "x", "subtable_id": sub}]}
+        assert c.post("/api/random-tables", json=body, headers=_csrf(c)).status_code == 404
+        assert seen == [("require_random_table_id_owner", sub)]
+
+    def test_lorebook_import_names_its_character_in_a_form(self, refused, monkeypatch):
+        """The guard cannot see a form: anyone could write lore into another
+        user's character."""
+        import monitor_ui.ownership as own
+        from monitor_ui.routers import lorebook
+
+        c, seen = refused
+        monkeypatch.setattr(lorebook, "require_playable_character", own.require_playable_character)
+        wrote = MagicMock()
+        monkeypatch.setattr(lorebook, "mongodb_create_lorebook_entry", wrote)
+        monkeypatch.setattr(lorebook, "mongodb_save_scan_config", wrote)
+        cid = str(uuid4())
+        form = {"character_id": cid, "payload": '{"entries": {}}'}
+        assert c.post("/api/lorebook/import", data=form, headers=_csrf(c)).status_code == 404
+        assert seen == [("require_playable_character", cid)] and not wrote.called
+
+    def test_a_scene_image_does_not_read_a_foreign_session(self, refused, monkeypatch):
+        from monitor_ui.routers import image_gen
+
+        c, _ = refused
+
+        async def deny(principal, session_id):
+            raise image_gen.HTTPException(status_code=404, detail="Not found")
+
+        read = MagicMock()
+        monkeypatch.setattr(image_gen, "require_chat_session_owner", deny)
+        monkeypatch.setattr(image_gen, "db_load_messages", read)
+        r = c.post("/api/image/scene", json={"session_id": str(uuid4())}, headers=_csrf(c))
+        assert r.status_code == 404 and not read.called
+
+    @pytest.mark.parametrize(
+        ("path", "key", "resolver"),
+        [
+            ("/api/gm/session-prep", "story_id", "require_story_owner"),
+            ("/api/gm/contradictions/resolve", "story_id", "require_story_owner"),
+            ("/api/gm/hooks/save", "story_id", "require_story_owner"),
+            ("/api/gm/session-log/propose", "scene_id", "require_scene_owner"),
+            ("/api/gm/lookup/party-knowledge", "party_id", "require_party_owner"),
+            ("/api/gm/lookup/party-knowledge", "character_ids", "require_playable_character"),
+            ("/api/gm/handouts", "focus_entity_id", "require_entities_owner"),
+            ("/api/templates", "parent_template_id", "require_template_owner"),
+            ("/api/entities/characters/start", "persona_character_id", "require_playable_character"),
+            ("/api/chat", "authored_prompt_collection_id", "require_collection_owner"),
+        ],
+    )
+    def test_ids_that_ride_along_with_an_owned_world(self, refused, path, key, resolver):
+        """These handlers checked only universe_id, so a caller could pair their
+        own world with another user's story, entity or template (SYS-6; live
+        mixed-ownership sweep, 2026-12-12)."""
+        import asyncio
+
+        import monitor_ui.ownership as own
+
+        _, seen = refused
+        foreign = str(uuid4())
+        body = {key: [foreign] if key.endswith("_ids") else foreign}
+
+        class FakeRequest:
+            method = "POST"
+            headers = {"content-type": "application/json"}
+
+            async def json(self):
+                return body
+
+        principal = own.Principal(user_id=uuid4(), is_admin=False, via="session")
+        with pytest.raises(own.HTTPException) as refusal:
+            asyncio.run(own._guard_body_ids(FakeRequest(), None, principal))
+        assert refusal.value.status_code == 404, path
+        assert [name for name, _ in seen] == [resolver]
+        assert foreign in seen[0][1]
+
+    @pytest.mark.parametrize(
+        ("path", "extra"),
+        [
+            (
+                "/api/gm/encounter/check",
+                {"foes": [{"name": "Ogre", "entity_id": "ID"}], "party": [{"name": "Ana"}]},
+            ),
+            (
+                "/api/gm/encounter/check",
+                {"foes": [{"name": "Ogre"}], "party": [{"name": "Ana", "character_id": "ID"}]},
+            ),
+            (
+                "/api/gm/combat/start",
+                {"session_id": "s", "combatants": [{"name": "Ogre", "hp": 1, "max_hp": 1, "entity_id": "ID"}]},
+            ),
+        ],
+    )
+    def test_entities_linked_inside_an_encounter(self, refused, monkeypatch, path, extra):
+        """The guard leaves nested entity ids alone (ad-hoc combatants), so the
+        handlers check the ones that do name an entity."""
+        import json
+
+        import monitor_ui.ownership as own
+        import monitor_ui.routers.gm_tools as gm
+
+        async def allow(*_args):
+            return None
+
+        c, seen = refused
+        monkeypatch.setattr(own, "require_universe_owner", allow)
+        monkeypatch.setattr(gm, "require_universe_owner", allow)
+        monkeypatch.setattr(gm, "require_entities_owner", own.require_entities_owner)
+        monkeypatch.setattr(gm, "require_playable_character", own.require_playable_character)
+        foreign = str(uuid4())
+        body = json.loads(json.dumps({"universe_id": str(uuid4()), **extra}).replace('"ID"', f'"{foreign}"'))
+        assert c.post(path, json=body, headers=_csrf(c)).status_code == 404
+        assert len(seen) == 1 and foreign in seen[0][1]
+
+    def test_nested_entity_reference_in_a_prep_bundle(self, refused):
+        from monitor_ui.ownership import _collect_body_ids
+
+        foreign = str(uuid4())
+        assert _collect_body_ids({"npcs": [{"existing_entity_id": foreign}]}) == {"existing_entity_id": {foreign}}
 
 
 class TestOperatorAndListSurfaces:

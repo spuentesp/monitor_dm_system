@@ -206,6 +206,9 @@ def mongodb_list_prompt_collections(
         query["system_id"] = str(params.system_id)
     if params.universe_id:
         query["universe_id"] = str(params.universe_id)
+    if params.universe_ids is not None:
+        # None also matches a missing field, so unbound collections stay shared.
+        query["$and"] = [{"universe_id": {"$in": [*(str(u) for u in params.universe_ids), None]}}]
     if params.tag:
         query["tags"] = params.tag
     if not params.include_builtin:

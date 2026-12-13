@@ -267,7 +267,6 @@ class WorldArchitect(BaseAgent):
         # 2. Classify tables by type
         npc_tables = [t for t in tables if t.table_type == RandomTableType.NPC]
         location_tables = [t for t in tables if t.table_type == RandomTableType.LOCATION]
-        feature_tables = [t for t in tables if t.table_type == RandomTableType.FEATURE]  # type: ignore[attr-defined]
         name_tables = [t for t in tables if t.table_type == RandomTableType.NAME]
 
         def _roll_table(table_list: list[Any], default: str = "Unknown") -> dict[str, Any]:
@@ -288,7 +287,7 @@ class WorldArchitect(BaseAgent):
         # 3. Generate locations
         location_entities = []
         for i in range(location_count):
-            loc = _roll_table(location_tables + feature_tables, f"Generated Location {i + 1}")
+            loc = _roll_table(location_tables, f"Generated Location {i + 1}")
             location_entities.append(
                 {
                     "name": loc["name"],
@@ -382,11 +381,11 @@ class WorldArchitect(BaseAgent):
                 relevant_tables.append(table)
 
         if not relevant_tables:
-            # Fallback to any encounter/feature tables
+            # Fallback to any encounter tables
             relevant_tables = [
                 t
                 for t in table_list.tables
-                if t.table_type in (RandomTableType.ENCOUNTER, RandomTableType.FEATURE)  # type: ignore[attr-defined]
+                if t.table_type == RandomTableType.ENCOUNTER
             ]
 
         # 2. Roll on a few tables to generate "Seeds"
@@ -600,7 +599,9 @@ class WorldArchitect(BaseAgent):
             seen_tables: set[UUID] = set()
             filters = [RandomTableFilter(universe_id=universe_id, limit=200)]
             if universe.default_game_system_id:
-                filters.append(RandomTableFilter(game_system_id=universe.default_game_system_id, limit=200))
+                filters.append(RandomTableFilter(
+                        game_system_id=universe.default_game_system_id, universe_ids=[universe_id], limit=200
+                    ))
             for table_filter in filters:
                 try:
                     table_list = mongodb_list_random_tables(table_filter)

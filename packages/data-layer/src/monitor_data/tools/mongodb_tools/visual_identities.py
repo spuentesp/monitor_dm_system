@@ -247,6 +247,11 @@ def mongodb_list_visual_identities(params: VisualIdentityFilter) -> list[VisualI
     Exact-match anchor filters; ``status=None`` lists every lifecycle state.
     """
     query: dict[str, Any] = {}
+    if params.owned_universe_ids is not None or params.owned_character_ids is not None:
+        query["$or"] = [
+            {"universe_id": {"$in": [str(u) for u in params.owned_universe_ids or []]}},
+            {"character_id": {"$in": params.owned_character_ids or []}},
+        ]
     if params.character_id is not None:
         query["character_id"] = params.character_id
     if params.entity_id is not None:

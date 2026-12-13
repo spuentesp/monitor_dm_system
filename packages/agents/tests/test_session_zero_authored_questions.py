@@ -117,3 +117,21 @@ async def test_authored_floor_overrides_seed_shrink(patched_llm):
     assert first["gm_message"] == "Q1?"
     assert first["total_questions"] == 3
     assert patched_llm["ask"] == 0
+
+
+def test_a_shared_system_does_not_bring_another_users_questions(monkeypatch):
+    """Collections other users bound to their worlds matched by system id alone."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from monitor_agents.loops.preplay_support import resolve_authored_questions
+
+    asked = []
+    monkeypatch.setattr(
+        "monitor_data.tools.mongodb_tools.mongodb_list_prompt_collections",
+        lambda f: asked.append(f) or SimpleNamespace(collections=[]),
+    )
+    world, system = uuid4(), uuid4()
+    resolve_authored_questions({"universe_id": str(world)}, {"system_id": str(system)}, category="session_zero")
+    by_system = [f for f in asked if f.system_id == system]
+    assert len(by_system) == 1 and by_system[0].universe_ids == [world]

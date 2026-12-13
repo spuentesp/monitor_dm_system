@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -134,6 +135,9 @@ class TestImageOwnership:
             lambda aid: assets.get(str(aid)),
         )
         monkeypatch.setattr(ia_mod, "_get_asset_or_404", lambda aid: assets.get(str(aid)) or None)
+        no_uploads = MagicMock()
+        no_uploads.get_collection.return_value.find_one.return_value = None
+        monkeypatch.setattr("monitor_data.db.mongodb.get_mongodb_client", lambda: no_uploads)
 
         assert client.get(f"/api/image/assets/{my_asset.asset_id}").status_code == 200
         r = client.get(f"/api/image/assets/{foreign_asset.asset_id}")

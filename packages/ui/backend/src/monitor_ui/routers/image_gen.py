@@ -105,7 +105,7 @@ from .character_storage import get_character
 from .chat_persistence import db_load_messages
 from monitor_data.db.postgres import PostgresClient
 from monitor_ui.auth import Principal, get_current_user, get_postgres, usage_quota_guard
-from monitor_ui.ownership import resource_route_guard
+from monitor_ui.ownership import require_chat_session_owner, resource_route_guard
 
 log = structlog.get_logger()
 
@@ -701,6 +701,11 @@ async def generate_scene_image(
             status_code=400,
             detail="Provide either conversation_id or session_id, not both.",
         )
+
+    if body.session_id:
+        # The body guard skips session_id (combat sessions use free-form keys),
+        # and this handler reads the whole transcript behind it.
+        await require_chat_session_owner(principal, body.session_id)
 
     source = _load_scene_source(body)
     settings = mongodb_get_image_generation_settings()

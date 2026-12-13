@@ -31,7 +31,15 @@ from monitor_data.schemas.generated_assets import (
 import monitor_ui.routers.image_gen as image_gen
 from monitor_ui.routers.image_gen import router
 
-pytestmark = pytest.mark.usefixtures("local_auth_mode")
+pytestmark = pytest.mark.usefixtures("local_auth_mode", "owned_session")
+
+
+@pytest.fixture
+def owned_session(monkeypatch):
+    """These tests are about images; session ownership has its own
+    (test_entities_npc_ownership.py)."""
+    monkeypatch.setattr(image_gen, "require_chat_session_owner", AsyncMock(return_value={}))
+
 
 app = FastAPI()
 app.include_router(router, prefix="/api/image")

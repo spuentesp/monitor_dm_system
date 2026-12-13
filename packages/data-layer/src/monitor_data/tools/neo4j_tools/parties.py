@@ -18,6 +18,7 @@ from monitor_data.schemas.parties import (
     SetActivePC,
 )
 from monitor_data.tenancy import assert_party_write, assert_story_write
+from monitor_data.tools._shared import to_native_datetime
 from monitor_data.tools.neo4j_tools._helpers import verify_node_exists
 
 # PARTY OPERATIONS (DL-15)
@@ -131,7 +132,7 @@ def neo4j_create_party(params: PartyCreate) -> PartyResponse:
                     entity_id=entity_id,
                     role=r.get("role"),
                     position=r.get("position"),
-                    joined_at=r["joined_at"],
+                    joined_at=to_native_datetime(r["joined_at"]),
                 )
             )
 
@@ -190,7 +191,7 @@ def neo4j_get_party(party_id: UUID) -> PartyResponse | None:
             entity_id=UUID(m["entity_id"]),
             role=m.get("role"),
             position=m.get("position"),
-            joined_at=m["joined_at"],
+            joined_at=to_native_datetime(m["joined_at"]),
         )
         for m in member_data
         if m.get("entity_id")
@@ -208,8 +209,8 @@ def neo4j_get_party(party_id: UUID) -> PartyResponse | None:
         location_id=UUID(p["location_id"]) if p.get("location_id") else None,
         formation=formation,
         members=members,
-        created_at=p["created_at"],
-        updated_at=p.get("updated_at"),
+        created_at=to_native_datetime(p["created_at"]),
+        updated_at=to_native_datetime(p.get("updated_at")),
     )
 
 
@@ -284,7 +285,7 @@ def neo4j_list_parties(params: PartyFilter = PartyFilter()) -> list[PartyRespons
                 entity_id=UUID(m["entity_id"]),
                 role=m.get("role"),
                 position=m.get("position"),
-                joined_at=m["joined_at"],
+                joined_at=to_native_datetime(m["joined_at"]),
             )
             for m in member_data
             if m.get("entity_id")
@@ -302,8 +303,8 @@ def neo4j_list_parties(params: PartyFilter = PartyFilter()) -> list[PartyRespons
                 location_id=UUID(p["location_id"]) if p.get("location_id") else None,
                 formation=formation,
                 members=members,
-                created_at=p["created_at"],
-                updated_at=p.get("updated_at"),
+                created_at=to_native_datetime(p["created_at"]),
+                updated_at=to_native_datetime(p.get("updated_at")),
             )
         )
 

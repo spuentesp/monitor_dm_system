@@ -1476,6 +1476,28 @@ class TestTraversalCollection:
 
 class TestRuntimeProfileFallback:
     @pytest.mark.asyncio
+    async def test_the_runtime_profile_comes_only_from_the_owners_packs(self, monkeypatch):
+        """It took the newest pack of any user, so one user's book could reach
+        another's narrator; the cache key did not tell users apart either."""
+        from monitor_data.tenancy import bind_owner
+
+        agent = ContextAssembly.__new__(ContextAssembly)
+        agent._cache_get_json = MagicMock(return_value=None)
+        agent._cache_set_json = MagicMock()
+        agent._ttl = MagicMock(return_value=60)
+        asked = []
+        monkeypatch.setattr(
+            "monitor_data.tools.mongodb_tools.mongodb_list_knowledge_packs",
+            lambda f: asked.append(f.owner_id) or SimpleNamespace(packs=[]),
+        )
+        for owner in ("maya", "noor"):
+            with bind_owner(owner):
+                await agent._fetch_runtime_profile(system_name="Death in Space")
+        assert asked == ["maya", "maya", "noor", "noor"]
+        keys = [call.args[0] for call in agent._cache_set_json.call_args_list]
+        assert len(set(keys)) == 2
+
+    @pytest.mark.asyncio
     async def test_fetch_runtime_profile_falls_back_to_source_mindscape(self, monkeypatch):
         agent = ContextAssembly.__new__(ContextAssembly)
         agent._cache_key = MagicMock(return_value="solo_play:runtime_profile:test")

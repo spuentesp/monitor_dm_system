@@ -118,6 +118,8 @@ from monitor_ui.auth import Principal, get_current_user, get_postgres, is_local_
 from monitor_ui.ownership import (
     _universe_of_scene,
     _universe_of_story,
+    require_entities_owner,
+    require_playable_character,
     require_scene_owner,
     require_story_owner,
     require_universe_owner,
@@ -677,6 +679,8 @@ async def resolve_contradiction(
     review the resolution in the CF-8 queue before it becomes canon.
     """
     await require_universe_owner(db, principal, req.universe_id)
+    if req.story_id is None and req.scene_id is None:
+        raise HTTPException(status_code=422, detail="A story or scene is required for the review queue.")
     resolution_source = f"contradiction_resolution:{uuid4()}"
     content = {
         "statement": req.explanation.strip(),
@@ -2221,6 +2225,8 @@ async def combat_start(
 ) -> CombatSessionState:
     """Start (or restart) the at-the-table encounter for (universe, session)."""
     await require_universe_owner(db, principal, req.universe_id)
+    # Ad-hoc combatants carry no entity_id; one that is set names a real entity.
+    await require_entities_owner(db, principal, [c.entity_id for c in req.combatants if c.entity_id])
     agent = CombatAgent()
     try:
         return await agent.start_encounter(req)
@@ -2567,6 +2573,13 @@ async def check_encounter_difficulty(
     foes carry no numbers gets ``unrated`` rather than a guess.
     """
     await require_universe_owner(db, principal, req.universe_id)
+    # The estimate reads the sheet or entity behind every id it is given.
+    foe_ids = [foe.entity_id for foe in req.foes if foe.entity_id]
+    if foe_ids:
+        await require_entities_owner(db, principal, foe_ids)
+    for member in req.party:
+        if member.character_id:
+            await require_playable_character(db, principal, str(member.character_id))
     system_doc = await asyncio.to_thread(get_game_system_doc, str(req.universe_id))
     try:
         estimate = await EncounterDifficultyAgent().estimate(

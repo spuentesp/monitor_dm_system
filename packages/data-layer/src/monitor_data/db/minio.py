@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import aiobotocore.session
+from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 from tenacity import retry
 
 from monitor_data.config import settings
@@ -244,9 +245,14 @@ class MinIOClient:
         async with self._s3() as client:
             keys: list[str] = []
             paginator = client.get_paginator("list_objects_v2")
-            async for page in paginator.paginate(Bucket=target, Prefix=prefix):
-                for obj in page.get("Contents", []):
-                    keys.append(obj["Key"])
+            try:
+                async for page in paginator.paginate(Bucket=target, Prefix=prefix):
+                    for obj in page.get("Contents", []):
+                        keys.append(obj["Key"])
+            except ClientError as exc:
+                # The bucket is created by the first upload; until then it is empty.
+                if exc.response.get("Error", {}).get("Code") != "NoSuchBucket":
+                    raise
             return keys
 
     async def copy_object(self, src_key: str, dst_key: str, bucket: str | None = None) -> None:
