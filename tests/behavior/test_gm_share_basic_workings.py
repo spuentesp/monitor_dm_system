@@ -26,8 +26,9 @@ from tests.behavior._hermetic_stack import HermeticStack
 
 
 @pytest.fixture
-def story() -> tuple[UUID, UUID]:
-    """A (universe, story) pair for the scenario."""
+def story(hermetic: HermeticStack) -> tuple[UUID, UUID]:
+    """A (universe, story) pair for the scenario; the universe exists in the graph."""
+    hermetic.override("neo4j_get_universe", {"name": "The shared world"})
     return uuid4(), uuid4()
 
 
@@ -83,6 +84,18 @@ class TestShareLinkLifecycle:
         )
 
         assert await agent.revoke(story_id=story_id, universe_id=universe_id, owner_id="gm-1")
+        with pytest.raises(ShareTokenError):
+            await agent.resolve_share(share.token)
+
+    async def test_link_stops_when_its_world_is_deleted(
+        self, hermetic: HermeticStack, story: tuple[UUID, UUID]
+    ) -> None:
+        universe_id, story_id = story
+        agent = ShareAgent()
+        share = await agent.ensure_share(universe_id=universe_id, story_id=story_id, owner_id="gm-1")
+        assert (await agent.resolve_share(share.token)).id == share.id
+
+        hermetic.override("neo4j_get_universe", None)
         with pytest.raises(ShareTokenError):
             await agent.resolve_share(share.token)
 

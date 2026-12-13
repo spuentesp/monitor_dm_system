@@ -39,6 +39,7 @@ def _make_agent(responses: dict[str, Any]) -> tuple[ShareAgent, list[tuple[str, 
     """ShareAgent whose MCP calls resolve from ``responses`` (value or callable)."""
     agent = ShareAgent(agent_id="test-share-agent")
     calls: list[tuple[str, dict]] = []
+    responses = {"neo4j_get_universe": {"name": "The shared world"}, **responses}
 
     async def fake_call(name: str, arguments: dict[str, Any]) -> Any:
         calls.append((name, arguments))
@@ -128,6 +129,14 @@ class TestResolveShare:
     async def test_expired_token_raises(self) -> None:
         past = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
         agent, _ = _make_agent({"mongodb_get_player_share_by_token": _share(expires_at=past)})
+        with pytest.raises(ShareTokenError):
+            await agent.resolve_share("tok")
+
+    @pytest.mark.parametrize("gone", [None, "null", "Error executing tool: graph down"])
+    async def test_link_dies_with_its_world(self, gone):
+        """A deleted world's link kept serving its recaps to anyone, and only a
+        world's owner can revoke a link, so nobody could stop it (CF-14)."""
+        agent, _ = _make_agent({"mongodb_get_player_share_by_token": _share(), "neo4j_get_universe": gone})
         with pytest.raises(ShareTokenError):
             await agent.resolve_share("tok")
 
