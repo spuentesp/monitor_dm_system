@@ -55,6 +55,8 @@ export class ApiError extends Error {
 
 /** Default request timeout in milliseconds (30 seconds). */
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** A played world is spread over five stores. */
+const DELETE_WORLD_TIMEOUT_MS = 300_000;
 
 export async function req<T>(
   path: string,
@@ -1265,6 +1267,7 @@ export const universesApi = {
   deleteMultiverse: (id: string, opts?: { force?: boolean }) =>
     req<void>(`/universes/multiverses/${id}`, {
       method: "DELETE",
+      timeout: DELETE_WORLD_TIMEOUT_MS,
       query: opts?.force ? { force: "true" } : undefined,
     }),
 
@@ -1297,8 +1300,12 @@ export const universesApi = {
       method: "PUT",
       body: JSON.stringify(data),
     }),
+  /** What deleting the world would take with it. */
+  getUniverseContents: (id: string) =>
+    req<{ scenes: number; chats: number; memories: number }>(`/universes/universes/${id}/contents`),
+  /** The world and everything in it: chats, memories, scenes, records and files. */
   deleteUniverse: (id: string) =>
-    req<void>(`/universes/universes/${id}`, { method: "DELETE" }),
+    req<void>(`/universes/universes/${id}`, { method: "DELETE", timeout: DELETE_WORLD_TIMEOUT_MS }),
 
   // ── Snapshots, Fork & Seed ────────────────────────────────
   seedUniverse: (universeId: string, data: {

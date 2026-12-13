@@ -8,6 +8,8 @@ Backed by Neo4j via monitor_data tools. Falls back with a 503 if the
 database is unreachable so the frontend can show a clean error state.
 """
 
+import asyncio
+
 import structlog
 
 from typing import Any
@@ -34,6 +36,12 @@ from monitor_data.schemas.universe import (
 from monitor_data.db.minio import get_minio_client
 from monitor_data.tools.mongodb_tools import mongodb_fork_universe_data
 from monitor_data.tools.qdrant_tools import qdrant_clone_collection
+from monitor_data.tools.world_delete import (
+    delete_world_records,
+    world_chat_ids,
+    world_contents,
+    world_is_being_ingested_into,
+)
 from monitor_data.tools.neo4j_tools import (
     neo4j_create_multiverse,
     neo4j_create_universe,
@@ -352,10 +360,12 @@ async def delete_multiverse(
                 f"Multiverse contains {len(children)} universe(s). "
                 "Delete them first, or retry with ?force=true to cascade.",
             )
-        neo4j_delete_multiverse(mv_uuid, force=force)
-        # Canonical delete succeeded: detach registry rows (worlds first).
         for child in children:
-            await db.world_delete(str(child.id))
+            _refuse_while_ingesting(str(child.id))
+        for child in children:
+            await _delete_world(db, str(child.id))
+        neo4j_delete_multiverse(mv_uuid, force=force)
+        # Canonical delete succeeded: detach the registry row.
         await db.multiverse_delete(str(mv_uuid))
     except HTTPException:
         raise
@@ -504,6 +514,39 @@ async def update_universe(
         raise HTTPException(503, f"Database unavailable: {exc}") from exc
 
 
+def _refuse_while_ingesting(universe_id: str) -> None:
+    if world_is_being_ingested_into(universe_id):
+        raise HTTPException(409, "A book is still being read into this world. Wait for it to finish, then delete it.")
+
+
+async def _delete_world(db: PostgresClient, universe_id: str) -> None:
+    """Delete a world and everything that exists because of it (M-8).
+
+    The graph and then the ownership row go last: if a store fails before that,
+    the owner still has the world and can delete it again.
+    """
+    from .chat import end_session_runtime
+
+    for session_id in await asyncio.to_thread(world_chat_ids, universe_id):
+        await end_session_runtime(session_id)
+    await delete_world_records(universe_id)
+    if neo4j_get_universe(UUID(universe_id)) is not None:
+        neo4j_delete_universe(UUID(universe_id), force=True)
+    await db.world_delete(universe_id)
+
+
+@router.get("/universes/{universe_id}/contents")
+async def get_universe_contents(
+    universe_id: str,
+    principal: Principal = Depends(get_current_user),
+    db: PostgresClient = Depends(get_postgres),
+) -> dict[str, int]:
+    """What deleting this world would take with it, to show before confirming."""
+    await require_universe_owner(db, principal, universe_id)
+    with db_op("Database unavailable"):
+        return await asyncio.to_thread(world_contents, universe_id)
+
+
 @router.delete("/universes/{universe_id}", status_code=204)
 async def delete_universe(
     universe_id: str,
@@ -512,9 +555,11 @@ async def delete_universe(
 ) -> None:
     try:
         await require_universe_owner(db, principal, universe_id)
-        neo4j_delete_universe(UUID(universe_id), force=True)
-        # Canonical delete succeeded: detach the ownership registry row.
-        await db.world_delete(str(universe_id))
+        uid = str(UUID(universe_id))
+        if neo4j_get_universe(UUID(uid)) is None and await db.world_get(uid) is None:
+            raise HTTPException(404, f"Universe {uid} not found")
+        _refuse_while_ingesting(uid)
+        await _delete_world(db, uid)
     except HTTPException:
         raise
     except ValueError as exc:

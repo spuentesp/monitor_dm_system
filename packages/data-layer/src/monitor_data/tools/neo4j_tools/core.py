@@ -631,6 +631,33 @@ def neo4j_update_universe(universe_id: UUID, params: UniverseUpdate) -> Universe
     )
 
 
+# What exists because of a universe: what carries its id, its stories and what
+# hangs from them, and what is attached to it without carrying its id.
+_WORLD_NODES = """
+        MATCH (u:Universe {id: $id})
+        OPTIONAL MATCH (st:Story) WHERE st.universe_id = $id OR (u)-[:HAS_STORY]->(st)
+        WITH u, collect(DISTINCT st) AS stories
+        WITH u, stories, [s IN stories | s.id] AS story_ids
+        OPTIONAL MATCH (own) WHERE own.universe_id = $id OR own.story_id IN story_ids
+        WITH u, stories, collect(DISTINCT own) AS owned
+        OPTIONAL MATCH (u)-[:HAS_SOURCE|HAS_AXIOM|HAS_STORY|HAS_ENTITY|HAS_FACT|HAS_EVENT|IN_UNIVERSE]-(near)
+        WITH u, stories, owned, collect(DISTINCT near) AS attached
+        OPTIONAL MATCH (st)-[:HAS_SCENE|HAS_THREAD|HAS_PARTY]->(part) WHERE st IN stories
+        WITH u, stories + owned + attached + collect(DISTINCT part) AS found
+        UNWIND found + [u] AS n
+        WITH DISTINCT u, n
+        WHERE n = u OR NOT (n:Universe OR n:Multiverse OR n:Omniverse)
+"""
+
+
+def neo4j_world_node_ids(universe_id: UUID) -> list[str]:
+    """Ids of every node a forced ``neo4j_delete_universe`` would remove."""
+    rows = get_neo4j_client().execute_read(
+        _WORLD_NODES + "        RETURN collect(DISTINCT n.id) AS ids", {"id": str(universe_id)}
+    )
+    return [str(i) for i in (rows[0]["ids"] if rows else []) if i]
+
+
 def neo4j_delete_universe(universe_id: UUID, force: bool = False) -> dict[str, Any]:
     """
     Delete a Universe node.
@@ -662,30 +689,13 @@ def neo4j_delete_universe(universe_id: UUID, force: bool = False) -> dict[str, A
             raise ValueError(f"Universe {universe_id} has dependent data. Use force=True to cascade delete.")
 
     if force:
-        delete_query = """
-        MATCH (u:Universe {id: $id})
-        OPTIONAL MATCH (u)-[:HAS_SOURCE]->(source:Source)
-        OPTIONAL MATCH (u)-[:HAS_AXIOM]->(axiom:Axiom)
-        OPTIONAL MATCH (u)-[:HAS_STORY]->(story:Story)
-        OPTIONAL MATCH (u)-[:HAS_STORY]->(:Story)-[:HAS_SCENE]->(scene:Scene)
-        OPTIONAL MATCH (u)-[:HAS_STORY]->(:Story)-[:HAS_THREAD]->(thread:PlotThread)
-        OPTIONAL MATCH (u)-[:HAS_ENTITY|IN_UNIVERSE]-(entity)
-        WHERE entity:EntityArchetype OR entity:EntityInstance
-        WITH u,
-             [x IN collect(DISTINCT source) WHERE x IS NOT NULL] as sources,
-             [x IN collect(DISTINCT axiom) WHERE x IS NOT NULL] as axioms,
-             [x IN collect(DISTINCT story) WHERE x IS NOT NULL] as stories,
-             [x IN collect(DISTINCT scene) WHERE x IS NOT NULL] as scenes,
-             [x IN collect(DISTINCT thread) WHERE x IS NOT NULL] as threads,
-             [x IN collect(DISTINCT entity) WHERE x IS NOT NULL] as entities
-        WITH u, [x IN sources + axioms + stories + scenes + threads + entities
-                 WHERE x:Source OR x:Axiom OR x:Story OR
-                       x:Scene OR x:PlotThread OR
-                       x:EntityArchetype OR x:EntityInstance] + [u] AS nodes
-        UNWIND nodes AS n
+        delete_query = (
+            _WORLD_NODES
+            + """
         DETACH DELETE n
-        RETURN count(DISTINCT n) as deleted_count
+        RETURN count(n) as deleted_count
         """
+        )
     else:
         delete_query = """
         MATCH (u:Universe {id: $id})

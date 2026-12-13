@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -177,6 +177,9 @@ def client(monkeypatch: pytest.MonkeyPatch, fake_db: FakePostgres, neo: FakeNeo4
         patch.object(universes_mod, "neo4j_get_universe_state", neo.get_universe_state),
         patch.object(universes_mod, "_universe_counts", _zero_counts),
         patch("monitor_data.tools.neo4j_tools.neo4j_fork_universe", neo.fork_universe),
+        patch.object(universes_mod, "world_is_being_ingested_into", lambda _uid: False),
+        patch.object(universes_mod, "world_chat_ids", lambda _uid: []),
+        patch.object(universes_mod, "delete_world_records", AsyncMock()),
     ]
     for p in patches:
         p.start()
@@ -326,6 +329,34 @@ class TestOwnershipScoping:
         assert uni_id not in fake_db.worlds
         # Now even the owner gets the generic 404 (unregistered fails closed)
         assert client.get(f"/api/universes/universes/{uni_id}").status_code == 404
+
+    def test_a_failed_delete_leaves_the_world_to_delete_again(self, client: TestClient, fake_db: FakePostgres):
+        _signup(client, "a@example.com", "alice")
+        _, uni_id = _make_world(client, "World A")
+        url = f"/api/universes/universes/{uni_id}"
+        with patch.object(universes_mod, "delete_world_records", AsyncMock(side_effect=ConnectionError("qdrant"))):
+            assert client.delete(url, headers=_csrf(client)).status_code == 503
+        assert client.get(url).status_code == 200
+        assert client.delete(url, headers=_csrf(client)).status_code == 204
+        assert uni_id not in fake_db.worlds
+
+    def test_a_world_a_book_is_being_read_into_is_not_deleted(self, client: TestClient, fake_db: FakePostgres):
+        _signup(client, "a@example.com", "alice")
+        _, uni_id = _make_world(client, "World A")
+        with patch.object(universes_mod, "world_is_being_ingested_into", lambda _uid: True):
+            r = client.delete(f"/api/universes/universes/{uni_id}", headers=_csrf(client))
+        assert r.status_code == 409
+        assert uni_id in fake_db.worlds
+
+    def test_only_the_owner_is_told_what_a_world_holds(self, client: TestClient):
+        _signup(client, "a@example.com", "alice")
+        _, uni_id = _make_world(client, "World A")
+        held = {"scenes": 1, "chats": 2, "memories": 3}
+        with patch.object(universes_mod, "world_contents", lambda _uid: held):
+            assert client.get(f"/api/universes/universes/{uni_id}/contents").json() == held
+            other = TestClient(app)
+            _signup(other, "b@example.com", "bob")
+            assert other.get(f"/api/universes/universes/{uni_id}/contents").status_code == 404
 
     def test_owner_can_still_use_own_world(self, client: TestClient):
         _signup(client, "a@example.com", "alice")

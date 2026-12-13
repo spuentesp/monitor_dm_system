@@ -146,7 +146,7 @@ function HierarchyTab() {
           <UniverseTree
             multiverses={multiverses}
             requestedUniverseId={requestedUniverseId}
-            onDeleteUniverse={(id) => deleteUnivMut.mutate(id)}
+            onDeleteUniverse={(id) => deleteUnivMut.mutateAsync(id)}
           />
         )}
       </div>
