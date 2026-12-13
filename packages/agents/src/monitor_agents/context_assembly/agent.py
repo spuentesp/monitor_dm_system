@@ -29,7 +29,7 @@ from uuid import UUID
 
 from monitor_data.config import settings
 from monitor_data.schemas.llm_config import ModelRole
-from monitor_data.tenancy import acting_owner
+from monitor_data.tenancy import acting_owner, game_system_scope
 from monitor_data.tools.temporal_tools import get_current_facts
 
 from monitor_agents.base import BaseAgent
@@ -1524,7 +1524,8 @@ class ContextAssembly(BaseAgent):
 
                 mdb = get_mongodb_client()
                 col = mdb.get_collection("game_systems")
-                return col.find_one({"system_id": resolved_system_id}, projection={"_id": 0}) or {}
+                query = {"system_id": resolved_system_id, **game_system_scope()}
+                return col.find_one(query, projection={"_id": 0}) or {}
 
             doc = await asyncio.to_thread(_load_game_system)
             if doc:

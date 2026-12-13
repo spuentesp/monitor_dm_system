@@ -117,6 +117,8 @@ class RPGSystem(BaseModel):
     resources: list[ResourceInfo] = []
     rules: list[RuleInfo] = []
     is_builtin: bool = False
+    is_public: bool = False
+    is_mine: bool = False
     source_document_id: str | None = None
     character_count: int = 0
     session_count: int = 0

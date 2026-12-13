@@ -378,8 +378,47 @@ async def require_ingest_source_owner(db: PostgresClient, principal: Principal, 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
 
 
+async def require_game_system_editor(principal: Principal, system_id: str) -> None:
+    """Only its owner edits a game system; one in the public pool also takes an admin.
+
+    Missing and foreign ids get the same 404. Built-in ones pass: the data layer
+    refuses every change to them with its own message.
+    """
+    if _is_local_mode(principal):
+        return
+    from monitor_data.db.mongodb import get_mongodb_client
+
+    col = get_mongodb_client().get_collection("game_systems")
+    doc = await asyncio.to_thread(
+        col.find_one, {"system_id": _uuid_or_404(system_id)}, {"owner_id": 1, "is_public": 1, "is_builtin": 1}
+    )
+    if isinstance(doc, dict) and doc.get("is_builtin"):
+        return
+    if not isinstance(doc, dict) or doc.get("owner_id") != str(principal.user_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if doc.get("is_public") and not principal.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+
+
+async def refuse_if_borrowed(principal: Principal, system_id: str, *, force: bool) -> None:
+    """409 when taking a system away would leave other users' tables without rules."""
+    if force or _is_local_mode(principal):
+        return
+    from monitor_data.tools.mongodb_tools import mongodb_count_game_system_borrowers
+
+    users = await asyncio.to_thread(mongodb_count_game_system_borrowers, UUID(_uuid_or_404(system_id)))
+    if users:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{users} other user(s) are using this system; they would lose its rules",
+        )
+
+
 async def require_system_source_readable(db: PostgresClient, principal: Principal, source_id: str) -> None:
-    """A rules source is a shared game system, or a pack that must be the caller's.
+    """A rules source is a game system, or a pack that must be the caller's.
+
+    Another user's private system needs no refusal here: every read of one
+    comes back empty, exactly like an id that does not exist.
 
     Play reads the id as a pack wherever one exists under it, whatever source
     type the request declared, so the id alone decides.

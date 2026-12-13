@@ -339,6 +339,18 @@ def mongodb_source_owner(source_id: UUID | str) -> str | None:
     return str(job["owner_id"]) if isinstance(job, dict) and job.get("owner_id") else None
 
 
+def mongodb_document_owner(doc_id: UUID | str | None) -> str | None:
+    """The user who uploaded a document, named by ``doc_id``; None when unknown."""
+    if doc_id is None:
+        return None
+    doc = get_mongodb_client()["documents"].find_one({"doc_id": str(doc_id)}, {"source_id": 1, "owner_id": 1})
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("owner_id"):
+        return str(doc["owner_id"])
+    return mongodb_source_owner(doc["source_id"]) if doc.get("source_id") else None
+
+
 def mongodb_set_document_owner(doc_id: UUID | str, owner_id: str) -> None:
     """Stamp the owning user on a document (called by the router at upload)."""
     client = get_mongodb_client()

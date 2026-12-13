@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
+from monitor_data.tenancy import acting_owner
 from monitor_data.schemas.agent_responses import (
     CanonKeeperDecision,
     CanonKeeperVerdict,
@@ -3040,6 +3041,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "trigger_tags": trigger_tags,
                     "category": payload.get("category") or "narrative",
                     "pack_id": self._extract_pack_id_from_source(proposal),
+                    "owner_id": acting_owner(),
                     "is_builtin": False,
                     "example_output": payload.get("example_output"),
                 }

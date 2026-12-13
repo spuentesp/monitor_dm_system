@@ -11,6 +11,7 @@ exactly as it did live.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
@@ -202,22 +203,112 @@ class TestArchetypeLink:
         assert len(links) == 1
 
 
-class TestSharedGameSystems:
-    """Game systems are shared and ownerless; /api/entities/systems must gate
-    writes like /api/systems does, or any user can edit everyone's system."""
+class TestGameSystemSharing:
+    """A system is its owner's; admins publish their own to a common pool (DL-20)."""
 
-    def test_non_admin_cannot_create_edit_or_delete(self, env, monkeypatch):
-        c, _, _ = env
-        import monitor_ui.routers.entities as entities_mod
+    @pytest.fixture
+    def rules(self, env, monkeypatch):
+        import mongomock
 
-        monkeypatch.setattr(entities_mod, "mongodb_update_game_system", lambda *a: pytest.fail("update reached"))
-        monkeypatch.setattr(entities_mod, "mongodb_delete_game_system", lambda *a: pytest.fail("delete reached"))
-        monkeypatch.setattr(entities_mod, "mongodb_create_game_system", lambda *a: pytest.fail("create reached"))
-        _signup(c, "maya")
+        from monitor_data.tools.mongodb_tools import documents, game_systems
+
+        db = mongomock.MongoClient()["monitor"]
+        mongo = MagicMock()
+        mongo.get_collection.side_effect = lambda name: db[name]
+        mongo.__getitem__.side_effect = lambda name: db[name]
+        for target in (documents, game_systems):
+            monkeypatch.setattr(target, "get_mongodb_client", lambda: mongo)
+        monkeypatch.setattr("monitor_data.db.mongodb.get_mongodb_client", lambda: mongo)
+        return db
+
+    @staticmethod
+    def _add(db, owner: str, **extra: Any) -> str:
         sid = str(uuid4())
-        assert c.put(f"/api/entities/systems/{sid}", json={"name": "x"}, headers=_csrf(c)).status_code == 403
-        assert c.delete(f"/api/entities/systems/{sid}", headers=_csrf(c)).status_code == 403
-        assert c.post("/api/entities/systems", json={"name": "x"}, headers=_csrf(c)).status_code == 403
+        mechanic = {"type": "d20", "formula": "1d20", "success_type": "meet_or_beat"}
+        db["game_systems"].insert_one(
+            {
+                "system_id": sid,
+                "name": "House Rules",
+                "description": "d",
+                "core_mechanic": mechanic,
+                "is_builtin": False,
+                "owner_id": owner,
+                "created_at": datetime.now(UTC),
+                **extra,
+            }
+        )
+        return sid
+
+    @staticmethod
+    def _user(db: FakePostgres, name: str, *, admin: bool = False) -> tuple[TestClient, str]:
+        c = TestClient(app)
+        uid = _signup(c, name)["id"]
+        db.users[UUID(uid)]["is_admin"] = admin
+        return c, uid
+
+    def _visibility(self, c: TestClient, sid: str, public: bool, query: str = "") -> int:
+        url = f"/api/entities/systems/{sid}/visibility{query}"
+        return c.put(url, json={"is_public": public}, headers=_csrf(c)).status_code
+
+    @pytest.mark.parametrize("admin", [False, True])
+    @pytest.mark.parametrize("base", ["/api/systems", "/api/entities/systems"])
+    def test_anothers_private_system_does_not_exist_for_anyone(self, env, rules, base, admin):
+        """Admins included: being one does not open other people's systems."""
+        _, pg, _ = env
+        _, maya = self._user(pg, "maya", admin=True)
+        theo, _ = self._user(pg, "theo", admin=admin)
+        url = f"{base}/{self._add(rules, maya)}"
+        if base == "/api/systems":
+            assert theo.get(url).status_code == 404
+        assert theo.put(url, json={"name": "x"}, headers=_csrf(theo)).status_code == 404
+        assert theo.delete(url, headers=_csrf(theo)).status_code == 404
+        assert rules["game_systems"].count_documents({"name": "House Rules", "is_builtin": False}) == 1
+
+    def test_a_user_edits_and_deletes_their_own_but_cannot_publish_it(self, env, rules):
+        _, pg, _ = env
+        maya, uid = self._user(pg, "maya")
+        sid = self._add(rules, uid)
+        r = maya.put(f"/api/entities/systems/{sid}", json={"name": "Mine"}, headers=_csrf(maya))
+        assert (r.status_code, r.json()["name"], r.json()["is_mine"]) == (200, "Mine", True)
+        assert self._visibility(maya, sid, True) == 403
+        assert maya.delete(f"/api/entities/systems/{sid}", headers=_csrf(maya)).status_code == 204
+
+    def test_an_admin_publishes_their_own_only(self, env, rules):
+        _, pg, _ = env
+        maya, maya_id = self._user(pg, "maya", admin=True)
+        theo, theo_id = self._user(pg, "theo")
+        sid, theos = self._add(rules, maya_id), self._add(rules, theo_id)
+        assert self._visibility(maya, theos, True) == 404
+        assert theo.get(f"/api/systems/{sid}").status_code == 404
+        assert self._visibility(maya, sid, True) == 200
+        seen = theo.get(f"/api/systems/{sid}").json()
+        assert (seen["is_public"], seen["is_mine"]) == (True, False)
+        assert maya_id not in str(seen)
+        assert theo.delete(f"/api/systems/{sid}", headers=_csrf(theo)).status_code == 404
+
+    def test_any_admin_withdraws_and_is_told_who_it_affects(self, env, rules):
+        _, pg, _ = env
+        _, maya_id = self._user(pg, "maya", admin=True)
+        theo, theo_id = self._user(pg, "theo")
+        zoe, _ = self._user(pg, "zoe", admin=True)
+        sid = self._add(rules, maya_id, is_public=True)
+        rules["chat_sessions"].insert_one({"system_id": sid, "owner_id": theo_id})
+        assert self._visibility(zoe, sid, False) == 409
+        assert theo.get(f"/api/systems/{sid}").status_code == 200
+        assert self._visibility(zoe, sid, False, "?force=true") == 200
+        assert theo.get(f"/api/systems/{sid}").status_code == 404
+
+    def test_an_owner_who_is_no_longer_admin_cannot_change_the_pool(self, env, rules):
+        _, pg, _ = env
+        maya, uid = self._user(pg, "maya")
+        sid = self._add(rules, uid, is_public=True)
+        assert maya.put(f"/api/systems/{sid}", json={"name": "x"}, headers=_csrf(maya)).status_code == 403
+        assert maya.delete(f"/api/systems/{sid}", headers=_csrf(maya)).status_code == 403
+
+    def test_hand_authoring_stays_with_admins(self, env, rules):
+        _, pg, _ = env
+        maya, _ = self._user(pg, "maya")
+        assert maya.post("/api/entities/systems", json={"name": "x"}, headers=_csrf(maya)).status_code == 403
 
 
 class TestForeignWritesInJsonBodies:

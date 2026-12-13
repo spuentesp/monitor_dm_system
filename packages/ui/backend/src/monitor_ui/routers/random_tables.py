@@ -197,6 +197,7 @@ async def create_random_table(
             universe_id=UUID(body.universe_id) if body.universe_id else None,
             source_id=UUID(body.source_id) if body.source_id else None,
             game_system_id=UUID(body.game_system_id) if body.game_system_id else None,
+            is_public=body.universe_id is None,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

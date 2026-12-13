@@ -505,6 +505,9 @@ export interface RPGSystem {
   resources: ResourceInfo[];
   rules: RuleInfo[];
   is_builtin: boolean;
+  /** In the pool every user can read, put there by an admin. */
+  is_public: boolean;
+  is_mine: boolean;
   source_document_id: string | null;
   character_count: number;
   session_count: number;

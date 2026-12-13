@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from monitor_data.tenancy import game_system_scope
+
 log = structlog.get_logger()
 
 _BENCHMARK_SYSTEM_FALLBACKS: dict[str, list[str]] = {
@@ -116,7 +118,7 @@ def resolve_playtest_benchmarks(*, include_scripted_turns: bool = True) -> list[
         if names:
             try:
                 for row in collection.find(
-                    {"name": {"$in": sorted(names)}},
+                    {"name": {"$in": sorted(names)}, **game_system_scope()},
                     {"_id": 0, "system_id": 1, "name": 1, "core_mechanic": 1, "is_builtin": 1},
                 ):
                     if row.get("name"):

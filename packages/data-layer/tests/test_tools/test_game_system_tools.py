@@ -133,9 +133,11 @@ def sample_resources():
 # =============================================================================
 
 
+@patch("monitor_data.tools.mongodb_tools.game_systems.mongodb_document_owner", return_value="uploader")
 @patch("monitor_data.tools.mongodb_tools.game_systems.get_mongodb_client")
 def test_create_game_system_success(
     mock_get_mongodb: Mock,
+    _mock_document_owner: Mock,
     sample_core_mechanic,
     sample_attributes,
     sample_skills,
@@ -180,6 +182,7 @@ def test_create_game_system_success(
     assert inserted_doc["description"] == "A homebrew RPG system"
     assert inserted_doc["version"] == "1.0"
     assert inserted_doc["is_builtin"] is False
+    assert inserted_doc["owner_id"] == "uploader"
     assert "system_id" in inserted_doc
     assert "created_at" in inserted_doc
 

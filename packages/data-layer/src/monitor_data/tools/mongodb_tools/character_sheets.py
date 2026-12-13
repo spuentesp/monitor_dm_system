@@ -14,7 +14,7 @@ from monitor_data.schemas.character_sheets import (
     CharacterSheetUpdate,
     SheetHistoryEntry,
 )
-from monitor_data.tenancy import assert_entity_write
+from monitor_data.tenancy import assert_entity_write, game_system_scope
 
 # =============================================================================
 # CHARACTER SHEET OPERATIONS
@@ -81,7 +81,9 @@ def mongodb_create_character_sheet(params: CharacterSheetCreate) -> CharacterShe
         # system_id is stored as a string; querying with a native uuid.UUID
         # raises "cannot encode native uuid.UUID" under the default
         # UuidRepresentation, so match on the string form only.
-        system_doc = mongo_client["game_systems"].find_one({"system_id": str(params.game_system_id)})
+        system_doc = mongo_client["game_systems"].find_one(
+            {"system_id": str(params.game_system_id), **game_system_scope()}
+        )
         if not system_doc:
             raise ValueError(f"Game system {params.game_system_id} not found")
 

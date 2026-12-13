@@ -1003,8 +1003,19 @@ export const entitiesApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  deleteSystem: (id: string) =>
-    req<void>(`/entities/systems/${id}`, { method: "DELETE" }),
+  /** 409 while other users play with it, unless `force`. */
+  deleteSystem: (id: string, opts?: { force?: boolean }) =>
+    req<void>(`/entities/systems/${id}`, {
+      method: "DELETE",
+      query: opts?.force ? { force: "true" } : undefined,
+    }),
+  /** Admins only: put one of your systems in the public pool, or take one out. */
+  setSystemVisibility: (id: string, isPublic: boolean, opts?: { force?: boolean }) =>
+    req<RPGSystem>(`/entities/systems/${id}/visibility`, {
+      method: "PUT",
+      body: JSON.stringify({ is_public: isPublic }),
+      query: opts?.force ? { force: "true" } : undefined,
+    }),
   testSystem: (id: string) =>
     req<{ system_name: string; sheet: string; attributes: Record<string, unknown>; resources?: Record<string, unknown>; preview?: Record<string, unknown> }>(
       `/entities/systems/${id}/test`,

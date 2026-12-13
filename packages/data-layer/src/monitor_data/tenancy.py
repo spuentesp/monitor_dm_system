@@ -501,6 +501,20 @@ def assert_character_scope_write(
     assert_owner_match(resource=resource, universe_id=resolved, expected_owner_id=expected_owner_id)
 
 
+def game_system_scope(expected_owner_id: str | UUID | None = None) -> dict[str, Any]:
+    """Mongo predicate for the game systems the acting owner may see (DL-20).
+
+    A system is private to its owner, an admin's included. Everyone sees the
+    built-in ones and those an admin published (``is_public``). One with no
+    recorded owner is nobody's, so it is not shown. With no acting owner (local
+    mode, scripts, workers) the predicate is empty.
+    """
+    owner = acting_owner(expected_owner_id)
+    if owner is None:
+        return {}
+    return {"$or": [{"is_builtin": True}, {"is_public": True}, {"owner_id": owner}]}
+
+
 def assert_game_system_write(
     system_id: str | UUID,
     *,
@@ -512,10 +526,8 @@ def assert_game_system_write(
     - Missing system → refused (fail closed).
     - ``is_builtin`` seed systems → no assertion (shared, and the data layer
       already refuses modify/delete of them).
-    - Systems stamped with ``owner_id`` (hand-authored via HTTP) → that owner
-      must be the acting owner.
-    - Ownerless systems (ingestion-created, pre-tenancy legacy) → no
-      assertion; they stay shared until an owner stamps them.
+    - Any other system → its ``owner_id`` must be the acting owner. Publishing
+      a system shares it for reading only. One with no recorded owner is refused.
     """
     if acting_owner(expected_owner_id) is None:
         return
@@ -535,7 +547,7 @@ def assert_game_system_write(
         return
     system_owner = doc.get("owner_id")
     if not system_owner:
-        return
+        raise _refuse(resource, f"game system {system_id} records no owner to verify")
     assert_owner_match(resource=resource, direct_owner_id=system_owner, expected_owner_id=expected_owner_id)
 
 
