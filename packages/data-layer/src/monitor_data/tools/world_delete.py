@@ -29,7 +29,7 @@ from monitor_data.db.minio import get_minio_client
 from monitor_data.db.mongodb import get_mongodb_client
 from monitor_data.db.qdrant import get_qdrant_client
 from monitor_data.tenancy import assert_universe_write
-from monitor_data.tools.neo4j_tools.core import neo4j_world_node_ids
+from monitor_data.tools.neo4j_tools.core import world_node_ids
 
 log = structlog.get_logger()
 
@@ -102,6 +102,9 @@ _ROOTS = {
     "combat_encounters": "encounter_id",
 }
 
+# A book's worker is writing, or can go on writing later.
+UNFINISHED_INGEST = ("pending", "running", "indexing", "analyzing", "retrying", "backing_off", "paused")
+
 # A character card's portraits are the card's, even if made inside the world.
 _CARD_IMAGES = ("generated_assets", "visual_identities")
 _FILE_FIELDS = {"generated_assets": "minio_key", "transcripts": "audio_key", "binary_assets": "object_key"}
@@ -141,7 +144,7 @@ def world_ids(universe_id: UUID | str) -> set[str]:
     """The world's id and those of its graph nodes, scenes, chats and the like."""
     uid = str(UUID(str(universe_id)))
     database = get_mongodb_client().get_database()
-    ids = {uid, *neo4j_world_node_ids(UUID(uid))}
+    ids = {uid, *world_node_ids(UUID(uid))}
     for prefix in ("", world_collection_prefix(uid)):
         for name, key in _ROOTS.items():
             collection = database[f"{prefix}{name}"]
@@ -165,7 +168,7 @@ def world_contents(universe_id: UUID | str) -> dict[str, int]:
 def world_is_being_ingested_into(universe_id: UUID | str) -> bool:
     """Whether a book is being read into the world: its worker would write on after the delete."""
     jobs = get_mongodb_client().get_database()["ingestion_jobs"]
-    running = {"$in": ["pending", "running", "indexing", "analyzing"]}
+    running = {"$in": list(UNFINISHED_INGEST)}
     return jobs.find_one({"universe_id": str(UUID(str(universe_id))), "status": running}) is not None
 
 

@@ -516,7 +516,10 @@ async def update_universe(
 
 def _refuse_while_ingesting(universe_id: str) -> None:
     if world_is_being_ingested_into(universe_id):
-        raise HTTPException(409, "A book is still being read into this world. Wait for it to finish, then delete it.")
+        raise HTTPException(
+            409,
+            "A book is still being read into this world. Wait for it to finish or cancel it, then delete the world.",
+        )
 
 
 async def _delete_world(db: PostgresClient, universe_id: str) -> None:

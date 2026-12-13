@@ -654,7 +654,7 @@ _WORLD_NODES = """
 """
 
 
-def neo4j_world_node_ids(universe_id: UUID) -> list[str]:
+def world_node_ids(universe_id: UUID) -> list[str]:
     """Ids of every node a forced ``neo4j_delete_universe`` would remove."""
     rows = get_neo4j_client().execute_read(
         _WORLD_NODES + "        RETURN collect(DISTINCT n.id) AS ids", {"id": str(universe_id)}

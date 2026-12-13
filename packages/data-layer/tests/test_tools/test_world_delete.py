@@ -85,9 +85,7 @@ async def stores(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(world_delete, "get_mongodb_client", Client)
     monkeypatch.setattr(world_delete, "get_qdrant_client", Client)
     monkeypatch.setattr(world_delete, "get_minio_client", lambda: minio)
-    monkeypatch.setattr(
-        world_delete, "neo4j_world_node_ids", lambda uid: [worlds[str(uid)].story, worlds[str(uid)].npc]
-    )
+    monkeypatch.setattr(world_delete, "world_node_ids", lambda uid: [worlds[str(uid)].story, worlds[str(uid)].npc])
 
     async def add() -> World:
         w = World()
