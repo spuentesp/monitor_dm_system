@@ -29,6 +29,7 @@ import { llmApi } from "@/lib/api";
 import { SETTINGS_KEYS } from "@/lib/query-keys";
 import { useLLMProviders } from "@/hooks/use-llm";
 import type { LLMConnection, LLMProvider } from "@/lib/types";
+import { ReplacedModelNotice } from "./ReplacedModelNotice";
 import { cn } from "@/lib/utils";
 
 // ═══════════════════════════════════════════════════════════════
@@ -721,6 +722,8 @@ export function LLMProvidersPanel() {
           </button>
         </div>
       </div>
+
+      <ReplacedModelNotice providers={providers} />
 
       <AnimatePresence>
         {adding && (

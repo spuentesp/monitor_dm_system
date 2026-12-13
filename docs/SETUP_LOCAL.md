@@ -92,6 +92,10 @@ fall back to their tier; add a row there only to pin one specific node.
    `latency_ms`. Set `is_default=true` on the row you want per tier (via
    `PUT /api/llm/providers/<id>` or the `/config` page).
 
+   A default that is not `connected` is not used when another provider of its
+   tier is. The server logs a warning, and admins see which model answers
+   instead on `/config` and on the play screen.
+
 2. Register the active model pair (the boot gate — the retrieval layer refuses
    to start without one):
 

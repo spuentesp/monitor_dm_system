@@ -63,6 +63,8 @@ from pydantic import BaseModel
 
 log = logging.getLogger(__name__)
 
+CHAT_ROLES = frozenset({ModelRole.LIGHT.value, ModelRole.STANDARD.value, ModelRole.HEAVY.value})
+
 
 async def _record_call_usage(response: Any, messages: list[dict[str, Any]], output_text: str) -> None:
     """Record one model call against the acting owner's daily usage.
@@ -284,6 +286,8 @@ class LLMRegistry:
           1. connected + usable provider matching the requested role
           2. usable default provider
           3. any other connected usable provider
+
+        Logs a warning when the role's default provider is not the one chosen.
         """
         coerced = ModelRole.coerce(role)
         if coerced is None:
@@ -292,39 +296,75 @@ class LLMRegistry:
         cache_key = f"__role__{role.value}"
         if cache_key not in self._cache:
             rows = await self._postgres.providers_list()
-            ranked: list[tuple[int, dict[str, Any]]] = []
-
-            for row in rows:
-                row_role = row.get("role", ModelRole.STANDARD.value)
-                status = (row.get("status") or "").lower()
-                row["effective_params"] = row.get("model_params") or {}
-                config = self._row_to_config(row)
-                if not self._is_provider_usable(config, status):
-                    continue
-
-                if row_role == role.value and row.get("is_default") and status == "connected":
-                    priority = 0  # role + default + connected — best possible match
-                elif row_role == role.value and status == "connected":
-                    priority = 1  # role + connected, not explicitly default
-                elif row_role == role.value:
-                    priority = 2  # role matches but not connected
-                elif row.get("is_default") and status == "connected":
-                    priority = 3  # fallback: default provider, not this role
-                elif row.get("is_default"):
-                    priority = 4
-                elif status == "connected":
-                    priority = 5
-                else:
-                    priority = 6
-                ranked.append((priority, row))
-
+            ranked = self._rank_for_role(rows, role)
             if not ranked:
                 raise ValueError(f"No usable LLM provider configured for role '{role.value}'")
-
-            ranked.sort(key=lambda item: item[0])
-            config = self._row_to_config(ranked[0][1])
+            chosen = ranked[0]
+            configured = self._configured_default(rows, role)
+            if configured is not None and configured["id"] != chosen["id"]:
+                log.warning(
+                    "Default %s model %s (%s) is not in use, its status is %r: %s (%s) answers instead",
+                    role.value,
+                    configured["name"],
+                    configured["model"],
+                    configured.get("status") or "unconfigured",
+                    chosen["name"],
+                    chosen["model"],
+                )
+            config = self._row_to_config(chosen)
             self._cache[cache_key] = self._build_client(config)
         return self._cache[cache_key]
+
+    @classmethod
+    def _rank_for_role(cls, rows: list[dict[str, Any]], role: ModelRole) -> list[dict[str, Any]]:
+        """Usable providers for *role*, best first."""
+        ranked: list[tuple[int, dict[str, Any]]] = []
+        for row in rows:
+            row_role = row.get("role", ModelRole.STANDARD.value)
+            # An embedding, image or transcription model cannot answer a chat call.
+            if row_role != role.value and row_role not in CHAT_ROLES:
+                continue
+            status = (row.get("status") or "").lower()
+            row["effective_params"] = row.get("model_params") or {}
+            if not cls._is_provider_usable(cls._row_to_config(row), status):
+                continue
+
+            if row_role == role.value and row.get("is_default") and status == "connected":
+                priority = 0  # role + default + connected — best possible match
+            elif row_role == role.value and status == "connected":
+                priority = 1  # role + connected, not explicitly default
+            elif row_role == role.value:
+                priority = 2  # role matches but not connected
+            elif row.get("is_default") and status == "connected":
+                priority = 3  # fallback: default provider, not this role
+            elif row.get("is_default"):
+                priority = 4
+            elif status == "connected":
+                priority = 5
+            else:
+                priority = 6
+            ranked.append((priority, row))
+        ranked.sort(key=lambda item: item[0])
+        return [row for _, row in ranked]
+
+    @staticmethod
+    def _configured_default(rows: list[dict[str, Any]], role: ModelRole) -> dict[str, Any] | None:
+        """The provider marked as default of *role*, usable or not."""
+        return next((r for r in rows if r.get("is_default") and r.get("role", "standard") == role.value), None)
+
+    @classmethod
+    def stand_ins(cls, rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Default chat providers that are not in use: ``{provider id: row answering instead}``.
+
+        Same ranking as ``for_role``, so it names the model that really answers.
+        """
+        result: dict[str, dict[str, Any]] = {}
+        for role in (ModelRole.LIGHT, ModelRole.STANDARD, ModelRole.HEAVY):
+            configured = cls._configured_default(rows, role)
+            ranked = cls._rank_for_role(rows, role) if configured else []
+            if configured and ranked and ranked[0]["id"] != configured["id"]:
+                result[configured["id"]] = ranked[0]
+        return result
 
     async def for_node_or_role(self, node_name: str, role: ModelRole) -> LLMClient:
         """Use an explicit node assignment when present, otherwise fall back to the requested role."""

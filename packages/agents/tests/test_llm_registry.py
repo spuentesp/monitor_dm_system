@@ -274,6 +274,48 @@ class TestForRole:
         pg.providers_list.assert_called_once()
 
 
+class TestDefaultNotInUse:
+    """A default that is not used must be reported, never swapped in silence."""
+
+    @staticmethod
+    def _rows(default_status: str) -> list[dict[str, Any]]:
+        return [
+            make_provider_row(id="gem", name="Gemini", model="flash", status=default_status, is_default=True),
+            make_provider_row(id="local", name="Ollama", provider="ollama", model="granite"),
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", ["unconfigured", "error"])
+    async def test_warns_and_names_both_models(self, caplog, status):
+        rows = self._rows(status)
+        client = await LLMRegistry(make_mock_postgres(providers_list_ret=rows)).for_role(ModelRole.STANDARD)
+
+        assert client.model == "granite"
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "Gemini (flash)" in warnings[0] and status in warnings[0] and "Ollama (granite)" in warnings[0]
+        assert {k: v["id"] for k, v in LLMRegistry.stand_ins(rows).items()} == {"gem": "local"}
+
+    @pytest.mark.asyncio
+    async def test_silent_when_the_default_answers(self, caplog):
+        rows = self._rows("connected")
+        client = await LLMRegistry(make_mock_postgres(providers_list_ret=rows)).for_role(ModelRole.STANDARD)
+
+        assert client.model == "flash"
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+        assert LLMRegistry.stand_ins(rows) == {}
+
+    @pytest.mark.asyncio
+    async def test_an_embedding_model_never_answers_a_chat_call(self):
+        rows = [
+            make_provider_row(id="emb", role="embedding", model="vectors", is_default=True),
+            make_provider_row(id="std", role="standard", model="flash", is_default=True),
+        ]
+        client = await LLMRegistry(make_mock_postgres(providers_list_ret=rows)).for_role(ModelRole.LIGHT)
+
+        assert client.model == "flash"
+
+
 # =============================================================================
 # for_node_or_role
 # =============================================================================

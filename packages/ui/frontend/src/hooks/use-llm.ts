@@ -3,10 +3,11 @@ import { llmApi } from "@/lib/api";
 import { SETTINGS_KEYS } from "@/lib/query-keys";
 import type { LLMConnection, NodeAssignment } from "@/lib/types";
 
-export function useLLMProviders() {
+export function useLLMProviders(enabled = true) {
   return useQuery<LLMConnection[]>({
     queryKey: SETTINGS_KEYS.providers,
     queryFn: llmApi.listProviders,
+    enabled,
     staleTime: 60_000,
   });
 }

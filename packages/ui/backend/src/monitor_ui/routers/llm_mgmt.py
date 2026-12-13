@@ -102,6 +102,8 @@ class LLMProvider(BaseModel):
     embedding_provider_id: str | None = None
     # Embedding rows: the measured vector length.
     embedding_dimension: int | None = None
+    # Default chat rows that are not in use: the "name (model)" answering instead.
+    replaced_by: str | None = None
 
 
 class LLMProviderCreate(BaseModel):
@@ -313,6 +315,18 @@ def _to_response(p: dict) -> LLMProvider:  # type: ignore
         embedding_provider_id=p.get("embedding_provider_id"),
         embedding_dimension=p.get("embedding_dimension"),
     )
+
+
+def _replaced_defaults(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Default chat providers another model answers for: ``{id: "name (model)"}``."""
+    from monitor_agents.llm_registry import LLMRegistry
+
+    try:
+        stand_ins = LLMRegistry.stand_ins(rows)
+    except ValueError:  # a row with an unknown provider type or role must still be listed
+        log.warning("could not work out which models answer", exc_info=True)
+        return {}
+    return {provider_id: f"{row['name']} ({row['model']})" for provider_id, row in stand_ins.items()}
 
 
 async def _require_embedding_provider(postgres: PostgresClient, provider_id: str | None) -> None:
@@ -695,7 +709,8 @@ async def list_providers() -> list[LLMProvider]:
     await _maybe_seed_from_env()
     postgres = get_postgres_client()
     rows = await postgres.providers_list()
-    return [_to_response(r) for r in rows]
+    replaced = _replaced_defaults(rows)
+    return [_to_response(r).model_copy(update={"replaced_by": replaced.get(r["id"])}) for r in rows]
 
 
 @router.post("/providers", response_model=LLMProvider, status_code=201)

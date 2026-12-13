@@ -386,6 +386,8 @@ export interface LLMConnection {
   embedding_provider_id?: string | null;
   /** Embedding models: measured vector length. */
   embedding_dimension?: number | null;
+  /** Default chat models that are not in use: the "name (model)" answering instead. */
+  replaced_by?: string | null;
 }
 
 export interface NodeAssignment {

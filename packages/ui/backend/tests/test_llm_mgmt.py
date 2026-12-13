@@ -158,6 +158,33 @@ def test_list_providers_already_seeded(mock_postgres):
         assert response.status_code == 200
 
 
+def _two_chat_rows(default_status, **over):
+    base = {"api_key": "sk-x", "role": "standard", "base_url": None}
+    return [
+        {**base, "id": "a", "name": "Main", "provider": "openai", "model": "m1", "is_default": True}
+        | {"status": default_status},
+        {**base, "id": "b", "name": "Spare", "provider": "ollama", "model": "m2", "status": "connected"} | over,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (_two_chat_rows("unconfigured"), {"a": "Spare (m2)", "b": None}),
+        (_two_chat_rows("connected"), {"a": None, "b": None}),
+        # A row the registry cannot read must not break the list that lets you fix it.
+        (_two_chat_rows("unconfigured", provider="gone"), {"a": None, "b": None}),
+    ],
+)
+def test_list_providers_says_who_replaces_an_unused_default(mock_postgres, rows, expected):
+    llm_mgmt_module._seeded = True
+    mock_postgres.providers_list.return_value = rows
+    with patch("monitor_ui.routers.llm_mgmt.get_postgres_client", return_value=mock_postgres):
+        response = client.get("/providers")
+    assert response.status_code == 200
+    assert {r["id"]: r["replaced_by"] for r in response.json()} == expected
+
+
 def test_add_provider(mock_postgres):
     with patch("monitor_ui.routers.llm_mgmt.get_postgres_client", return_value=mock_postgres):
         response = client.post(
