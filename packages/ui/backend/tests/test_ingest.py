@@ -208,6 +208,17 @@ def test_cancel_job(mock_all_dbs):
     assert response.status_code == 200
 
 
+def test_cancel_frees_every_job_that_keeps_a_world_from_being_deleted(mock_all_dbs):
+    """A queued job could not be cancelled, though the page offers it."""
+    from monitor_data.tools import world_delete
+
+    client.post(f"/api/ingest/jobs/{uuid.uuid4()}/cancel")
+    jobs = mock_all_dbs["mongo"].return_value.get_collection.return_value
+    cancellable = jobs.update_one.call_args.args[0]["status"]["$in"]
+    assert "pending" in cancellable
+    assert set(world_delete.UNFINISHED_INGEST) <= set(cancellable)
+
+
 def test_delete_job(mock_all_dbs):
     mock_all_dbs["del_job"].return_value = True
     response = client.delete(f"/api/ingest/jobs/{uuid.uuid4()}")

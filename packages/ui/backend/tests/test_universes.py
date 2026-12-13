@@ -313,8 +313,11 @@ def test_delete_multiverse_unknown_is_404():
 
 
 def test_delete_multiverse_force_cascades():
-    """?force=true is the explicit escape hatch for non-empty settings."""
+    """?force=true is the explicit escape hatch for non-empty settings. Every
+    world inside goes the way a world deleted on its own does."""
     with (
+        patch("monitor_ui.routers.universes.world_is_being_ingested_into", return_value=False),
+        patch("monitor_ui.routers.universes._delete_world") as mock_delete_world,
         patch(
             "monitor_ui.routers.universes.neo4j_get_multiverse",
             return_value=_multiverse(),
@@ -328,6 +331,7 @@ def test_delete_multiverse_force_cascades():
         response = client.delete(f"/api/universes/multiverses/{_MULTIVERSE_ID}?force=true")
         assert response.status_code == 204
         mock_delete.assert_called_once_with(_MULTIVERSE_ID, force=True)
+        assert [c.args[1] for c in mock_delete_world.call_args_list] == [str(_UNIVERSE_ID)]
 
 
 # ─── F3-3: universe update preserves multiverse ownership ─────

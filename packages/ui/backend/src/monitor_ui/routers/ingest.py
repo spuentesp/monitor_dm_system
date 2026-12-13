@@ -271,9 +271,7 @@ def shutdown_ingest_runtime(
     return _interrupt_ingest_runtime(reason, close_executor=True, own_jobs_only=True)
 
 
-def _reserve_ingest_slot(
-    source_title: str | None, *, source_id: str | None = None, owner_id: str | None = None
-) -> str:
+def _reserve_ingest_slot(source_title: str | None, *, source_id: str | None = None, owner_id: str | None = None) -> str:
     """Queue an ingestion request and return its queue token."""
     title = (source_title or "ingestion").strip() or "ingestion"
     token = str(uuid4())
@@ -1183,9 +1181,7 @@ async def rescan_source(
     src_uid = validate_uuid(source_id, "source_id")
 
     reservation_title = f"source:{str(src_uid)[:8]}"
-    queue_token = _reserve_ingest_slot(
-        reservation_title, source_id=str(src_uid), owner_id=_owner_id_of(principal)
-    )
+    queue_token = _reserve_ingest_slot(reservation_title, source_id=str(src_uid), owner_id=_owner_id_of(principal))
     with _ingest_lock:
         queue_position = next(
             (index + 1 for index, entry in enumerate(_ingest_pending_requests) if entry["token"] == queue_token),
@@ -1360,14 +1356,14 @@ async def rescan_source(
 @router.post("/jobs/{job_id}/cancel", status_code=200)
 # reason: FastAPI/Pydantic v2 returns Any for dynamic model attributes; mypy can't narrow without explicit Annotated[]
 async def cancel_job(job_id: str, principal: Principal = Depends(get_current_user)) -> dict:  # type: ignore
-    """Cancel a running ingestion job.
+    """Cancel a queued or running ingestion job.
 
     Immediately marks the job as cancelled in MongoDB so the UI reflects the
     operator action truthfully. The background worker will see the cancelled
     status at its next stage-boundary check and stop without committing
     further results.
 
-    If the job is not currently running, returns 409.
+    If the job has already ended, returns 409.
     """
     uid = validate_uuid(job_id, "job_id")
     with db_op("Database unavailable"):
@@ -1381,7 +1377,8 @@ async def cancel_job(job_id: str, principal: Principal = Depends(get_current_use
         result = jobs_col.update_one(
             {
                 "job_id": str(uid),
-                "status": {"$in": ["running", "retrying", "backing_off", "paused"]},
+                # Every state that keeps a world from being deleted: cancelling must free it.
+                "status": {"$in": ["pending", "running", "indexing", "analyzing", "retrying", "backing_off", "paused"]},
             },
             {
                 "$set": {

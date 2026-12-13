@@ -1636,9 +1636,8 @@ async def rewind_last_exchange(
     return RewindResponse(removed=len(removed_msgs), last_player_text=last_player_text)
 
 
-@router.delete("/{session_id}", status_code=204)
-async def delete_session(session_id: str, principal: Principal = Depends(get_current_user)) -> None:
-    await require_chat_session_owner(principal, session_id)
+async def end_session_runtime(session_id: str) -> None:
+    """Stop a session that is going away: its loops, cached state and listeners."""
     _ensure_sessions_loaded()
     _SESSIONS.pop(session_id, None)
     _MESSAGES.pop(session_id, None)
@@ -1646,14 +1645,6 @@ async def delete_session(session_id: str, principal: Principal = Depends(get_cur
     _pop_char_creation_loop(session_id)
     _pop_session_zero_loop(session_id)
     _pop_conversation_loop(session_id)
-    try:
-        from monitor_data.db.mongodb import get_mongodb_client
-
-        mdb = get_mongodb_client()
-        mdb.get_collection("chat_sessions").delete_one({"id": session_id})
-        mdb.get_collection("chat_messages").delete_many({"session_id": session_id})
-    except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in delete_session)
-        logger.debug("delete_session DB cleanup failed: %s", exc)
 
     listeners = list(_WS_SUBSCRIBERS.pop(session_id, set()))
     task = _WS_FANOUT_TASKS.pop(session_id, None)
@@ -1664,6 +1655,20 @@ async def delete_session(session_id: str, principal: Principal = Depends(get_cur
             await listener.close(code=1000)
 
     purge_chat_runtime_cache(session_id)
+
+
+@router.delete("/{session_id}", status_code=204)
+async def delete_session(session_id: str, principal: Principal = Depends(get_current_user)) -> None:
+    await require_chat_session_owner(principal, session_id)
+    await end_session_runtime(session_id)
+    try:
+        from monitor_data.db.mongodb import get_mongodb_client
+
+        mdb = get_mongodb_client()
+        mdb.get_collection("chat_sessions").delete_one({"id": session_id})
+        mdb.get_collection("chat_messages").delete_many({"session_id": session_id})
+    except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in delete_session)
+        logger.debug("delete_session DB cleanup failed: %s", exc)
 
 
 @router.patch("/{session_id}", response_model=Session)
