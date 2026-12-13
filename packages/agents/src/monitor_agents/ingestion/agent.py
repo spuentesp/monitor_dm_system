@@ -291,6 +291,7 @@ class IngestionPipeline(BaseAgent):
         analyze_timeout_seconds: int | None = None,
         resume_job_id: UUID | None = None,
         story_id: UUID | None = None,
+        owner_id: str | None = None,
     ) -> IngestionJobResponse:
         """
         Ingest a raw file through the full pipeline.
@@ -319,6 +320,8 @@ class IngestionPipeline(BaseAgent):
             resume_job_id: Re-run the analysis on this existing job instead of
                 creating a new one (I-17 task 14). The job's saved batches are
                 reused, so a resumed run repeats no call that already succeeded.
+            owner_id: The uploading user. The document and job are stored as
+                theirs, and only their own documents count as duplicates.
 
         Returns:
             IngestionJobResponse tracking pipeline progress.
@@ -389,7 +392,9 @@ class IngestionPipeline(BaseAgent):
             duplicate_reason = "A document with this filename already exists."
         elif not reusing_existing_doc:
             try:
-                existing_by_hash = await asyncio.to_thread(mongodb_find_document_by_content_hash, content_hash)
+                existing_by_hash = await asyncio.to_thread(
+                    mongodb_find_document_by_content_hash, content_hash, owner_id
+                )
             except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in ingest_file)
                 logger.warning("Content-hash duplicate check failed (will continue): %s", exc)
                 existing_by_hash = None
@@ -410,6 +415,7 @@ class IngestionPipeline(BaseAgent):
                     source_title=source_title,
                     processing_checklist=selected_layers,
                     story_id=story_id,
+                    owner_id=owner_id,
                 ),
             )
             if on_job_created is not None:
@@ -477,6 +483,7 @@ class IngestionPipeline(BaseAgent):
                     object_key=object_key,
                     file_size_bytes=len(file_bytes),
                     content_hash=content_hash,
+                    owner_id=owner_id,
                 )
                 existing_snippet_count = 0
 
@@ -526,6 +533,7 @@ class IngestionPipeline(BaseAgent):
                         source_title=source_title,
                         processing_checklist=selected_layers,
                         story_id=story_id,
+                        owner_id=owner_id,
                     ),
                 )
                 job_id = job.job_id
@@ -959,6 +967,7 @@ class IngestionPipeline(BaseAgent):
         object_key: str,
         file_size_bytes: int,
         content_hash: str | None = None,
+        owner_id: str | None = None,
     ) -> UUID:
         """Create a Document record in MongoDB and return its ID."""
         response = mongodb_create_document(
@@ -971,6 +980,7 @@ class IngestionPipeline(BaseAgent):
                 minio_ref=object_key,
                 file_size_bytes=file_size_bytes,
                 content_hash=content_hash,
+                owner_id=owner_id,
             )
         )
         return response.doc_id

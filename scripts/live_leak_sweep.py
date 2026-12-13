@@ -355,7 +355,7 @@ def read_sweep(client: Any, schema: Schema, state: SweepState, label: str) -> No
         if response.status_code == 422 or response.status_code >= 500:
             state.untested[f"GET {path}"] = f"{label} got {response.status_code}"
         text = response.text
-        if f"SECRET {state.canary}" in text:
+        if f"SECRET {state.canary}".lower() in text.lower():
             state.findings.append(
                 Finding("LEAK", method, path, response.status_code, f"{label} saw A's SECRET canary")
             )
@@ -405,7 +405,7 @@ def write_sweep(client: Any, schema: Schema, state: SweepState) -> None:
             state.untested[route] = type(exc).__name__
             continue
         # Searches, exports and previews are POSTs too: their answers can leak.
-        if f"SECRET {state.canary}" in response.text:
+        if f"SECRET {state.canary}".lower() in response.text.lower():
             state.findings.append(
                 Finding("LEAK", method, path, response.status_code, "B's write answered A's canary")
             )
@@ -431,7 +431,7 @@ def integrity_check(client: Any, state: SweepState) -> None:
             response = client.get(path)
         except Exception:  # noqa: BLE001, S112  # reason: a timeout is not an integrity failure
             continue
-        if marker in response.text:
+        if marker.lower() in response.text.lower():
             state.findings.append(
                 Finding("LEAK", "get", path, response.status_code, "A's data now carries B's write")
             )

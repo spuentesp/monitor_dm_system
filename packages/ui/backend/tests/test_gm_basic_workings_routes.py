@@ -382,6 +382,7 @@ class TestShareRoutes:
     @pytest.mark.usefixtures("local_auth_mode")
     def test_publish_then_read_as_a_player(self, hermetic: HermeticStack) -> None:
         hermetic.override("neo4j_list_parties", [])
+        hermetic.override("neo4j_get_universe", {"name": "The shared world"})
         universe_id = uuid4()
         story_id = uuid4()
 
@@ -406,6 +407,7 @@ class TestShareRoutes:
     @pytest.mark.usefixtures("local_auth_mode")
     def test_revoking_the_link_stops_the_page(self, hermetic: HermeticStack) -> None:
         hermetic.override("neo4j_list_parties", [])
+        hermetic.override("neo4j_get_universe", {"name": "The shared world"})
         universe_id = uuid4()
         story_id = uuid4()
 

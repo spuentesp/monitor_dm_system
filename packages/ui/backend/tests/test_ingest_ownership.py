@@ -11,6 +11,8 @@ tools from their source module).
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +25,7 @@ from monitor_data.schemas.ingestion_jobs import (
     IngestionJobListResponse,
     IngestionJobResponse,
 )
+from monitor_data.schemas.knowledge_packs import KnowledgePackType
 from monitor_ui.auth import get_postgres
 from monitor_ui.config import get_settings
 from monitor_ui.main import app
@@ -124,6 +127,34 @@ class TestIngestAuthz:
         r = client.get("/api/ingest/sources")
         assert r.status_code == 200
 
+    def test_jobs_never_list_another_users_books(self, client, monkeypatch):
+        """Documents without a job and uploads in the queue were listed to everyone."""
+        user = _signup(client, "a@example.com", "alice")
+        asked: list[str | None] = []
+
+        def fake_documents(limit=200, owner_id=None):
+            asked.append(owner_id)
+            return []
+
+        monkeypatch.setattr(
+            ingest_mod,
+            "mongodb_list_ingestion_jobs",
+            lambda p: IngestionJobListResponse(jobs=[], total=0, limit=p.limit, offset=p.offset),
+        )
+        monkeypatch.setattr(ingest_mod, "mongodb_list_documents", fake_documents)
+        theirs_running = ingest_mod._reserve_ingest_slot("Their running book", owner_id=str(uuid4()))
+        ingest_mod._mark_ingest_started(theirs_running, "Their running book")
+        ingest_mod._reserve_ingest_slot("Their queued book", owner_id=str(uuid4()))
+        ingest_mod._reserve_ingest_slot("Unowned book")
+        ingest_mod._reserve_ingest_slot("My book", owner_id=user["id"])
+        try:
+            r = client.get("/api/ingest/jobs")
+        finally:
+            ingest_mod._clear_ingest_slot()
+        assert r.status_code == 200, r.text
+        assert [job["source_title"] for job in r.json()] == ["My book"]
+        assert asked == [user["id"]]
+
     def test_job_get_and_cancel_require_ownership(self, client, monkeypatch):
         user = _signup(client, "a@example.com", "alice")
         my_job = _job(uuid4(), uuid4(), uuid4(), user["id"])
@@ -148,25 +179,28 @@ class TestIngestAuthz:
         r = client.post(f"/api/ingest/jobs/{foreign_job.job_id}/cancel", headers=_csrf(client))
         assert r.status_code == 404
 
+    def test_old_duplicate_job_does_not_open_the_book_it_matched(self, client, monkeypatch):
+        """Jobs flagged before duplicates were per user name another user's document."""
+        user = _signup(client, "a@example.com", "alice")
+        job = _job(uuid4(), uuid4(), uuid4(), user["id"])
+        job.status = IngestionStatus.FLAGGED_DUPLICATE
+        tools = "monitor_data.tools.mongodb_tools"
+        monkeypatch.setattr(f"{tools}.mongodb_get_ingestion_job", lambda _jid: job)
+        monkeypatch.setattr(ingest_mod, "mongodb_get_ingestion_job", lambda _jid: job)
+        monkeypatch.setattr(ingest_mod, "_job_to_dict", lambda j: {"id": str(j.job_id)})
+        for owner, expected in ((str(uuid4()), 404), (user["id"], 200)):
+            monkeypatch.setattr(f"{tools}.mongodb_source_owner", lambda _sid, owner=owner: owner)
+            assert client.get(f"/api/ingest/jobs/{job.job_id}").status_code == expected
+
     def test_delete_source_requires_ownership(self, client, monkeypatch):
         user = _signup(client, "a@example.com", "alice")
         source_id = uuid4()
-        foreign_source = uuid4()
 
-        def fake_list_jobs(params):
-            jobs = [
-                _job(uuid4(), source_id, uuid4(), user["id"]),
-                _job(uuid4(), foreign_source, uuid4(), str(uuid4())),
-            ]
-            filtered = [j for j in jobs if params.source_id is None or j.source_id == params.source_id]
-            return IngestionJobListResponse(
-                jobs=filtered[: params.limit], total=len(filtered), limit=params.limit, offset=params.offset
-            )
+        def fake_source_owner(sid):
+            return user["id"] if str(sid) == str(source_id) else None
 
-        monkeypatch.setattr(ingest_mod, "mongodb_list_ingestion_jobs", fake_list_jobs)
-        monkeypatch.setattr(ingest_mod, "mongodb_list_documents", lambda *a, **k: [])
-        monkeypatch.setattr("monitor_data.tools.mongodb_tools.mongodb_list_ingestion_jobs", fake_list_jobs)
-        monkeypatch.setattr("monitor_data.tools.mongodb_tools.mongodb_list_documents", lambda *a, **k: [])
+        monkeypatch.setattr(ingest_mod, "mongodb_source_owner", fake_source_owner)
+        monkeypatch.setattr("monitor_data.tools.mongodb_tools.mongodb_source_owner", fake_source_owner)
 
         client_b = TestClient(app, raise_server_exceptions=False)
         _signup(client_b, "b@example.com", "bob")
@@ -414,3 +448,48 @@ class TestBinaryAssetsBelongToTheirUploader:
             "owner_id": user["id"] if owned else str(uuid4()),
         }
         assert client.get(f"/api/ingest/assets/{asset_id}").status_code == status
+
+
+class TestIdsThatRideAlongWithAnOwnedPack:
+    """Found in the second leak pass (2026-12-13): the caller's own pack was
+    checked, and the ids sent beside it were loaded unchecked."""
+
+    @pytest.fixture
+    def packs(self, client, monkeypatch):
+        user = _signup(client, "a@example.com", "alice")
+        mine = SimpleNamespace(id=uuid4(), owner_id=user["id"])
+        theirs = SimpleNamespace(id=uuid4(), owner_id=str(uuid4()))
+        by_id = {str(p.id): p for p in (mine, theirs)}
+        monkeypatch.setattr(
+            "monitor_data.tools.mongodb_tools.mongodb_get_knowledge_pack", lambda pid: by_id.get(str(pid))
+        )
+        return mine, theirs
+
+    @pytest.mark.parametrize("declared", ["pack_embedded", "generic_library", "", None])
+    def test_chat_rules_source_must_be_the_callers_pack(self, client, packs, declared):
+        mine, theirs = packs
+        for extra in ({"pack_id": str(mine.id), "system_source_id": str(theirs.id)}, {"system_id": str(theirs.id)}):
+            body = {"title": "t", "system_source_type": declared, **extra}
+            r = client.post("/api/chat", json=body, headers=_csrf(client))
+            assert r.status_code == 404, (extra, r.text)
+
+
+async def test_a_saved_source_is_stored_as_its_uploaders(monkeypatch):
+    """Saved without an owner, the uploader's own book was a 404 to them (I-1)."""
+    created: list[dict] = []
+    pipeline = SimpleNamespace(
+        _create_neo4j_source=lambda **_: uuid4(),
+        _create_document=lambda **kwargs: created.append(kwargs) or uuid4(),
+    )
+    monkeypatch.setattr(ingest_mod, "IngestionPipeline", lambda **_: pipeline)
+    monkeypatch.setattr(ingest_mod, "get_minio_client", lambda: SimpleNamespace(upload=AsyncMock()))
+    await ingest_mod._save_uploaded_source_only(
+        file_bytes=b"x",
+        filename="book.txt",
+        source_title="Book",
+        universe_uid=uuid4(),
+        pack_type_enum=KnowledgePackType.RULEBOOK,
+        content_type="text/plain",
+        owner_id="alice-id",
+    )
+    assert created[0]["owner_id"] == "alice-id"

@@ -847,6 +847,7 @@ def test_generated_route_table_sweep(users, seeded, monkeypatch: pytest.MonkeyPa
         lambda f: [SimpleNamespace(story_id=UUID(seeded["story"]))],
     )
     monkeypatch.setattr("monitor_data.tools.mongodb_tools.mongodb_list_documents", lambda **k: [])
+    monkeypatch.setattr("monitor_data.tools.mongodb_tools.mongodb_source_owner", lambda sid: str(users.a_id))
     monkeypatch.setattr(
         "monitor_data.tools.mongodb_tools.mongodb_list_ingestion_jobs",
         lambda f: SimpleNamespace(jobs=[job]),

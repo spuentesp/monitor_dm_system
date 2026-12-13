@@ -84,6 +84,11 @@ class ShareAgent(BaseAgent):
             raise ShareTokenError("share token revoked")
         if share.expires_at is not None and share.expires_at <= datetime.now(UTC):
             raise ShareTokenError("share token expired")
+        # Deleting a world leaves its tokens and artifacts behind, and its owner
+        # can no longer revoke them. Unless the world is there, nothing is served.
+        universe = await self.call_tool("neo4j_get_universe", {"universe_id": str(share.universe_id)})
+        if self._as_dict(universe) is None:
+            raise ShareTokenError("shared world not found")
         return share
 
     async def get_share_for_story(self, story_id: UUID) -> PlayerShare | None:
