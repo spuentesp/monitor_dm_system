@@ -218,9 +218,13 @@ def play(run: Run, judge: Any) -> None:
     offscreen = [
         r["s"]
         for r in run.rows("MATCH (f:Fact {universe_id: $u, authority: 'system'}) RETURN f.statement AS s")
-        if r["s"].startswith("Vera Solano")
+        if not re.match(r"Scene [0-9a-f-]+ ended", r["s"])
     ]
-    run.check("nobody played the player's character off-screen", not offscreen, offscreen)
+    moves = "\n".join(offscreen)
+    played = [s for s in offscreen if s.startswith("Vera Solano")]
+    run.check("nobody played the player's character off-screen", not played, played)
+    alive, why = judge("¿Cuenta que Tomás Ferrán está vivo o que hace algo ahora?", moves) if moves else (False, "")
+    run.check("the off-screen world knows he is dead", not alive, (why, moves))
 
     print("4. a second scene", flush=True)
     asked = "Pregunto a un vecino dónde puedo hablar con Tomás Ferrán, el herrero."

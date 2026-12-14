@@ -984,6 +984,7 @@ async def _world_now(universe_id: Any) -> str:
     if not universe_id:
         return ""
     from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_agents.utils.world_now import describe_world
     from monitor_data.tools.neo4j_tools import neo4j_world_now
 
     try:
@@ -991,19 +992,10 @@ async def _world_now(universe_id: Any) -> str:
     except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the reminder (in _world_now)
         logger.warning("load_context: the state of the world could not be read: %s", exc)
         return ""
-    entries = []
-    for row in rows:
-        notes = [
-            *row["state_tags"],
-            *([f"owned by {row['owner']}"] if row["owner"] else []),
-            *([f"in {row['location']}"] if row["location"] else []),
-        ]
-        entries.append(f"{row['name']} ({'; '.join([row['entity_type'], *notes])})")
-    if not entries:
+    world = describe_world(rows)
+    if not world:
         return ""
-    return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): " + " | ".join(
-        entries
-    )
+    return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): {world}"
 
 
 async def _world_change_proposals(

@@ -53,7 +53,8 @@ def neo4j_world_now(universe_id: UUID, limit: int = 80) -> list[dict[str, Any]]:
                e.entity_type AS entity_type,
                coalesce(e.state_tags, []) AS state_tags,
                head([(o:Entity)-[:OWNS]->(e) | o.name]) AS owner,
-               head([(e)-[:LOCATED_IN]->(p:Entity) | p.name]) AS location
+               head([(e)-[:LOCATED_IN]->(p:Entity) | p.name]) AS location,
+               EXISTS { (e)-[:PARTICIPATES]->(:Story) } AS is_player
         """,
         {"universe_id": str(universe_id), "limit": max(1, min(int(limit), 200))},
     )

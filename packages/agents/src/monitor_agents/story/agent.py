@@ -742,16 +742,21 @@ class StoryAgent(BaseAgent):
             logger.warning("NPC Agenda tick failed for universe %s: %s", state.universe_id, exc)
 
         # 3. Fetch context for simulation
-        high_impact = await run_sync_read(  # type: ignore[var-annotated]
+        # What play changes is recorded with the lowest magnitude, so the latest
+        # facts are read as well: the council used to plan around a man who had
+        # just been killed.
+        latest: list[Any] = await run_sync_read(neo4j_list_facts, FactFilter(universe_id=state.universe_id, limit=20))
+        high_impact: list[Any] = await run_sync_read(
             neo4j_list_facts, FactFilter(universe_id=state.universe_id, min_magnitude=5, limit=10)
         )
+        recent = list({f.id: f for f in [*latest, *high_impact]}.values())
 
         # 3. Run Simulacrum council
         sim = SimulacrumAgent()
         proposals = await sim.run_world_tick(
             universe_id=state.universe_id,
             current_time=new_time,
-            recent_high_impact_events=[f.model_dump() for f in high_impact],
+            recent_high_impact_events=[f.model_dump() for f in recent],
             world_tone=state.world_tone,
         )
 
@@ -759,7 +764,9 @@ class StoryAgent(BaseAgent):
         if proposals:
             factory = get_agent_factory()
             keeper = factory.create_canonkeeper()
-            # Simulation proposals are auto-accepted as they are world-truth moves
+            # Nobody reviews these moves, so one that clashes with the world as
+            # it stands is dropped instead of becoming canon.
+            stated: set[str] = set()
             for p in proposals:
                 change_type = p.get("change_type")
                 actor_id = p["content"].get("actor_id")
@@ -769,6 +776,17 @@ class StoryAgent(BaseAgent):
                 move_details = p["content"].get("move_details") or p["summary"]
                 if len(move_details) > _MAX_MOVE_STATEMENT:
                     move_details = str(p["content"].get("move_summary") or p["summary"])[:_MAX_MOVE_STATEMENT]
+
+                # The council proposes some moves twice: as a clock and as a fact.
+                move = f"{actor_name}: {move_details}"
+                if move in stated:
+                    continue
+                stated.add(move)
+
+                clash = await keeper.check_live_entry(state.universe_id, move)
+                if clash.get("has_contradiction"):
+                    logger.warning("Off-screen move of %s dropped: %s", actor_name, clash.get("explanation"))
+                    continue
 
                 if change_type == "clock_advance" and actor_id:
                     # Progress a specific objective clock in Neo4j

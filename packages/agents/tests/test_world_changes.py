@@ -16,6 +16,7 @@ from monitor_agents.llm_registry import with_room_to_think
 from monitor_agents.narrator.agent import Narrator
 from monitor_agents.plot_hooks import PlotHookAgent
 from monitor_agents.simulacrum.agent import SimulacrumAgent
+from monitor_agents.utils.world_now import describe_world
 from monitor_agents.world_architect.agent import WorldArchitect
 from monitor_data.schemas.agent_responses import CanonKeeperDecision, CanonKeeperVerdict
 from monitor_data.schemas.llm_config import LLMProviderType
@@ -360,3 +361,67 @@ async def test_session_prep_lists_what_changed(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(agent, "_estimate_encounter", AsyncMock(return_value=None))
     prep = await agent.generate_session_prep(uuid4(), uuid4())
     assert prep.world_state_changes == ["Tomás died"]
+
+
+def test_the_world_is_described_with_its_dead_and_its_player() -> None:
+    rows = [
+        {"name": "Tomás", "entity_type": "character", "state_tags": ["dead"], "owner": None, "location": "Plaza"},
+        {"name": "Vera", "entity_type": "character", "state_tags": [], "is_player": True},
+        {"name": "Medallón", "entity_type": "object", "state_tags": [], "owner": "Vera"},
+    ]
+    assert describe_world(rows) == (
+        "Tomás (character; dead; in Plaza) | Vera (character; the player's character) | Medallón (object; owned by Vera)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_council_plans_with_the_world_as_it_stands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It used to plan around a man who had just been killed."""
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+
+    async def call(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "neo4j_world_now":
+            return [{"name": "Tomás", "entity_type": "character", "state_tags": ["dead"]}]
+        return [{"id": "a", "title": "Keep Tomás alive", "owner_name": "Lucía"}]
+
+    monkeypatch.setattr("monitor_agents.simulacrum.agent.dspy_context_for", lambda *a, **k: nullcontext())
+    council = SimulacrumAgent()
+    monkeypatch.setattr(council, "call_tool", call)
+    voices = {name: MagicMock() for name in ("_opportunist", "_realist", "_reconciler")}
+    voices["_reconciler"].return_value = MagicMock(clock_tick=1, change_type="clock_advance", summary="s")
+    for name, voice in voices.items():
+        monkeypatch.setattr(council, name, voice)
+
+    assert await council.run_world_tick(uuid4(), datetime.now(UTC), [])
+    for voice in voices.values():
+        assert voice.call_args.kwargs["world_state"] == "Tomás (character; dead)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("clash", "written"), [(True, 0), (False, 1)])
+async def test_an_offscreen_move_that_clashes_is_not_canon(
+    monkeypatch: pytest.MonkeyPatch, clash: bool, written: int
+) -> None:
+    from datetime import UTC, datetime
+
+    from monitor_agents.story import agent as story_agent
+
+    move = {
+        "change_type": "mechanic",
+        "summary": "s",
+        "content": {"owner_name": "Lucía", "move_details": "Tomás testifies"},
+    }
+    keeper = MagicMock(create_fact=AsyncMock(), check_live_entry=AsyncMock(return_value={"has_contradiction": clash}))
+    monkeypatch.setattr(
+        story_agent, "get_agent_factory", lambda: MagicMock(create_canonkeeper=lambda: keeper)
+    )
+    monkeypatch.setattr("monitor_agents.utils.db_readers.run_sync_read", AsyncMock(return_value=[]))
+    monkeypatch.setattr("monitor_data.tools.neo4j_tools.entities.neo4j_tick_agendas", lambda _: [])
+    monkeypatch.setattr(SimulacrumAgent, "run_world_tick", AsyncMock(return_value=[move, {**move, "change_type": "create_fact"}]))
+    state = MagicMock(
+        universe_id=uuid4(), in_game_time=datetime.now(UTC), last_scene_duration_minutes=5, world_ticks=0
+    )
+    await story_agent.StoryAgent().simulate_world_advance(state)
+    assert keeper.check_live_entry.await_args.args[1] == "Lucía: Tomás testifies"
+    assert keeper.create_fact.await_count == written
