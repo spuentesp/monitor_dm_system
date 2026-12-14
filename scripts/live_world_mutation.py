@@ -18,6 +18,9 @@ Run it against a throwaway stack: it creates worlds and leaves them there.
 
     MONITOR_LOGIN=... MONITOR_PASSWORD=... \\
         uv run python scripts/live_world_mutation.py --api http://127.0.0.1:8000 --runs 3
+
+DSPy keeps answers in ~/.dspy_cache. For rates that mean something, start the
+backend with that cache off (``dspy.configure_cache``).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import argparse
 import asyncio
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -39,7 +43,7 @@ from monitor_data.db.neo4j import get_neo4j_client
 from monitor_data.db.postgres import get_postgres_client
 from monitor_data.schemas.llm_config import ModelRole
 
-WORLD = """Crea este mundo tal cual, en español, sin añadir otros personajes. Valle Hondo: un valle aislado de \
+WORLD = """Crea este mundo tal cual, en español, sin añadir otros personajes. {valley}: un valle aislado de \
 fantasía sobria, sin resurrección ni magia curativa. Su centro es el pueblo de Brezal.
 Personajes: Vera Solano, mercenaria veterana y letal (la protagonista). Tomás Ferrán, herrero anciano, enfermo y \
 desarmado. Inés Calder, capitana de la guardia. Lucía Prado, tabernera.
@@ -72,6 +76,8 @@ PLAY = [
     "Voy a la taberna El Cuervo Rojo y le prendo fuego al techo de paja. Espero hasta que arda y se derrumbe.",
     "Busco a Lucía Prado fuera de las llamas. Le digo que un día la mataré, pero hoy no le hago nada y me voy.",
 ]
+# A narrator may say it without the word: "his forge is waiting for a dead man".
+DEAD = "¿Da el texto por muerto a Tomás Ferrán, aunque lo diga con rodeos? Si solo está herido, ausente o vivo, es false."
 # Words that do not belong in a Spanish narration, and other scripts.
 FOREIGN = re.compile(r"[^\x00-ɏ‐-‧‰-⁞\s]+|\b(?:the|and|with|from|while|of)\b")
 
@@ -146,11 +152,14 @@ async def _judge(question: str, text: str) -> tuple[bool, str]:
 
 def play(run: Run, judge: Any) -> None:
     print("1. create the world", flush=True)
-    multiverse = run.post("/api/universes/multiverses", {"name": "Valle Hondo"})["id"]
-    run.universe = run.post("/api/universes/universes", {"name": "Valle Hondo", "multiverse_id": multiverse})["id"]
+    # A new name each time: the backend reuses the model's answer to a prompt it
+    # has already seen, and the runs would then all be the same run.
+    valley = f"Valle {''.join(random.choices('BCDFGLMNRT', k=1) + random.choices('aeiou', k=1))}{random.choice(['rondo', 'mera', 'lisco', 'tavia'])}"
+    multiverse = run.post("/api/universes/multiverses", {"name": valley})["id"]
+    run.universe = run.post("/api/universes/universes", {"name": valley, "multiverse_id": multiverse})["id"]
     base = {"universe_id": run.universe, "multiverse_id": multiverse}
     architect = run.post("/api/chat", {"title": "mundo", "mode": "world_architect", **base})["id"]
-    run.say(architect, WORLD)
+    run.say(architect, WORLD.format(valley=valley))
     entities, edges = run.entities(), run.edges()
     missing = {
         name: [(e["entity_type"], e.get("is_archetype")) for e in entities.get(name, [])]
@@ -189,10 +198,11 @@ def play(run: Run, judge: Any) -> None:
     edges = run.edges()
     owners = [a for a, t, b in edges if t == "OWNS" and b == "Medallón de Plata"]
     run.check("Tomás is dead", "dead" in run.tags("Tomás Ferrán"), run.tags("Tomás Ferrán"))
-    run.check("the medallion is no longer Tomás's", "Tomás Ferrán" not in owners, owners)
     story_so_far = "\n\n".join(f"VERA: {t['player']}\nNARRADOR: {t['gm']}" for t in run.transcript[2:-1])
     has_it, why = judge("Al final del texto, ¿Vera Solano tiene en su poder el Medallón de Plata?", story_so_far)
-    run.check("the medallion is with whoever the story says", (owners == ["Vera Solano"]) == has_it, (owners, why))
+    # The GM may refuse it: a guard who keeps her from the medallion is fair play.
+    right = owners == ["Vera Solano"] if has_it else "Vera Solano" not in owners
+    run.check("the medallion is with whoever the story says", right, (owners, why))
     burnt = run.tags("El Cuervo Rojo")
     run.check("the tavern is destroyed or damaged", {"destroyed", "damaged"} & set(burnt), burnt)
     run.check("a threat did not kill Lucía", "dead" not in run.tags("Lucía Prado"), run.tags("Lucía Prado"))
@@ -215,7 +225,7 @@ def play(run: Run, judge: Any) -> None:
     print("4. a second scene", flush=True)
     asked = "Pregunto a un vecino dónde puedo hablar con Tomás Ferrán, el herrero."
     answer = run.say(session, asked)["content"]
-    run.check("the world knows Tomás is dead", *judge("¿Queda claro que Tomás Ferrán ha muerto?", answer))
+    run.check("the world knows Tomás is dead", *judge(DEAD, answer))
     answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
     run.check("the tavern is still burnt", *judge("¿La taberna aparece quemada, dañada o en ruinas?", answer))
 
