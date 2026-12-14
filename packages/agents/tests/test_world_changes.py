@@ -416,12 +416,30 @@ async def test_an_offscreen_move_that_clashes_is_not_canon(
     monkeypatch.setattr(
         story_agent, "get_agent_factory", lambda: MagicMock(create_canonkeeper=lambda: keeper)
     )
-    monkeypatch.setattr("monitor_agents.utils.db_readers.run_sync_read", AsyncMock(return_value=[]))
+    # The real reader answers with dicts, and the same fact can come in both reads.
+    read = AsyncMock(return_value=[{"id": "f1", "statement": "Tomás died"}])
+    monkeypatch.setattr("monitor_agents.utils.db_readers.run_sync_read", read)
     monkeypatch.setattr("monitor_data.tools.neo4j_tools.entities.neo4j_tick_agendas", lambda _: [])
-    monkeypatch.setattr(SimulacrumAgent, "run_world_tick", AsyncMock(return_value=[move, {**move, "change_type": "create_fact"}]))
+    tick = AsyncMock(return_value=[move, {**move, "change_type": "create_fact"}])
+    monkeypatch.setattr(SimulacrumAgent, "run_world_tick", tick)
     state = MagicMock(
         universe_id=uuid4(), in_game_time=datetime.now(UTC), last_scene_duration_minutes=5, world_ticks=0
     )
     await story_agent.StoryAgent().simulate_world_advance(state)
+    assert tick.await_args.kwargs["recent_high_impact_events"] == [{"id": "f1", "statement": "Tomás died"}]
     assert keeper.check_live_entry.await_args.args[1] == "Lucía: Tomás testifies"
     assert keeper.create_fact.await_count == written
+
+
+@pytest.mark.asyncio
+async def test_the_note_about_time_is_not_canon_when_the_model_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    keeper = CanonKeeper()
+    monkeypatch.setattr(keeper, "_fetch_canon_facts", AsyncMock(return_value=[{"statement": "Inés leads"}]))
+    monkeypatch.setattr(keeper, "_fetch_canon_axioms", AsyncMock(return_value=[]))
+    monkeypatch.setattr(keeper, "_world_now_facts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        "monitor_agents.canonkeeper.verification.ContradictionModule",
+        lambda: MagicMock(forward=MagicMock(side_effect=RuntimeError("down"))),
+    )
+    result = await keeper.check_live_entry(uuid4(), "Just after that she does not speak")
+    assert result["has_contradiction"] is False

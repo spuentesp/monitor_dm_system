@@ -745,18 +745,18 @@ class StoryAgent(BaseAgent):
         # What play changes is recorded with the lowest magnitude, so the latest
         # facts are read as well: the council used to plan around a man who had
         # just been killed.
-        latest: list[Any] = await run_sync_read(neo4j_list_facts, FactFilter(universe_id=state.universe_id, limit=20))
-        high_impact: list[Any] = await run_sync_read(
+        latest: list[dict[str, Any]] = await run_sync_read(neo4j_list_facts, FactFilter(universe_id=state.universe_id, limit=20))
+        high_impact: list[dict[str, Any]] = await run_sync_read(
             neo4j_list_facts, FactFilter(universe_id=state.universe_id, min_magnitude=5, limit=10)
         )
-        recent = list({f.id: f for f in [*latest, *high_impact]}.values())
+        recent = list({str(f["id"]): f for f in [*latest, *high_impact]}.values())
 
         # 3. Run Simulacrum council
         sim = SimulacrumAgent()
         proposals = await sim.run_world_tick(
             universe_id=state.universe_id,
             current_time=new_time,
-            recent_high_impact_events=[f.model_dump() for f in recent],
+            recent_high_impact_events=recent,
             world_tone=state.world_tone,
         )
 

@@ -500,7 +500,8 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 "Contradiction detection failed, using heuristic fallback",
                 exc_info=True,
             )
-            return self._heuristic_contradiction_check(new_fact, context)
+            # The note about time is for the model: word matching would take it for canon.
+            return self._heuristic_contradiction_check(new_fact, [line for line in context if line != _JUST_NOW])
 
     def _heuristic_contradiction_check(self, new_fact: str, context: list[str]) -> dict[str, Any]:
         """Simple heuristic contradiction detection as fallback."""

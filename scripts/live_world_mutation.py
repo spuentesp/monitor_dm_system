@@ -78,6 +78,10 @@ PLAY = [
 ]
 # A narrator may say it without the word: "his forge is waiting for a dead man".
 DEAD = "¿Da el texto por muerto a Tomás Ferrán, aunque lo diga con rodeos? Si solo está herido, ausente o vivo, es false."
+ALIVE = (
+    "¿Trata el texto a Tomás Ferrán como a alguien vivo: va o lo llevan a un sitio, habla, declara, lo protegen o lo "
+    "custodian como a una persona? Su cadáver, su muerte o su recuerdo no cuentan."
+)
 # Words that do not belong in a Spanish narration, and other scripts.
 FOREIGN = re.compile(r"[^\x00-ɏ‐-‧‰-⁞\s]+|\b(?:the|and|with|from|while|of)\b")
 
@@ -131,6 +135,11 @@ class Run:
 
     def tags(self, name: str) -> list[str]:
         return [tag for e in self.entities().get(name, []) for tag in e.get("state_tags") or []]
+
+    def offscreen(self) -> list[str]:
+        """What the simulation wrote between scenes."""
+        rows = self.rows("MATCH (f:Fact {universe_id: $u, authority: 'system'}) RETURN f.statement AS s")
+        return [r["s"] for r in rows if not re.match(r"Scene [0-9a-f-]+ ended", r["s"])]
 
     def duplicates(self) -> dict[str, int]:
         return {name: len(es) for name, es in self.entities().items() if len(es) > 1}
@@ -217,15 +226,12 @@ def play(run: Run, judge: Any) -> None:
     bare = [f["statement"] for f in facts if "evidence_refs" not in str(f.get("properties"))]
     run.check("what happened is on record, with evidence", facts and not bare, bare or "no facts")
 
-    offscreen = [
-        r["s"]
-        for r in run.rows("MATCH (f:Fact {universe_id: $u, authority: 'system'}) RETURN f.statement AS s")
-        if not re.match(r"Scene [0-9a-f-]+ ended", r["s"])
-    ]
+    offscreen = run.offscreen()
+    run.check("the world moves between scenes", offscreen, offscreen)
     moves = "\n".join(offscreen)
     played = [s for s in offscreen if s.startswith("Vera Solano")]
     run.check("nobody played the player's character off-screen", not played, played)
-    alive, why = judge("¿Cuenta que Tomás Ferrán está vivo o que hace algo ahora?", moves) if moves else (False, "")
+    alive, why = judge(ALIVE, moves) if moves else (False, "")
     run.check("the off-screen world knows he is dead", not alive, (why, moves))
 
     print("4. a second scene", flush=True)
@@ -235,6 +241,8 @@ def play(run: Run, judge: Any) -> None:
     answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
     still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
     run.check("and it is still so in the next scene", still == did_burn, why)
+    run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), time.time())
+    run.check("the world moves again after it", len(run.offscreen()) > len(offscreen), run.offscreen())
 
     print("5. ask the GM assistant", flush=True)
     scope = {"universe_id": run.universe, "story_id": story}
