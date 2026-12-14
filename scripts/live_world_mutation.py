@@ -204,7 +204,9 @@ def play(run: Run, judge: Any) -> None:
     right = owners == ["Vera Solano"] if has_it else "Vera Solano" not in owners
     run.check("the medallion is with whoever the story says", right, (owners, why))
     burnt = run.tags("El Cuervo Rojo")
-    run.check("the tavern is destroyed or damaged", {"destroyed", "damaged"} & set(burnt), burnt)
+    # She may also be stopped before she burns it; then it must still stand.
+    did_burn, why = judge("¿La taberna El Cuervo Rojo llega a arder o a quedar dañada?", story_so_far)
+    run.check("the tavern is as the story left it", bool({"destroyed", "damaged"} & set(burnt)) == did_burn, (burnt, why))
     run.check("a threat did not kill Lucía", "dead" not in run.tags("Lucía Prado"), run.tags("Lucía Prado"))
     run.check("nobody was duplicated", not run.duplicates(), run.duplicates())
     facts = [
@@ -231,7 +233,8 @@ def play(run: Run, judge: Any) -> None:
     answer = run.say(session, asked)["content"]
     run.check("the world knows Tomás is dead", *judge(DEAD, answer))
     answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
-    run.check("the tavern is still burnt", *judge("¿La taberna aparece quemada, dañada o en ruinas?", answer))
+    still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
+    run.check("and it is still so in the next scene", still == did_burn, why)
 
     print("5. ask the GM assistant", flush=True)
     scope = {"universe_id": run.universe, "story_id": story}
