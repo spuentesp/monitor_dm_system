@@ -295,7 +295,7 @@ class TestImprovise:
 
         call_tool.assert_awaited_once_with(
             "neo4j_list_plot_threads",
-            {"params": {"status": "active", "story_id": str(story_id)}},
+            {"params": {"story_id": str(story_id), "unresolved": True}},
         )
         prompt = llm.call_args.args[1][1]["content"]
         assert "The sealed door" in prompt

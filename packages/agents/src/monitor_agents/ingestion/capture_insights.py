@@ -28,6 +28,7 @@ import structlog
 from pydantic import BaseModel, Field
 
 from monitor_agents.base import BaseAgent
+from monitor_agents.canonkeeper.world_changes import parse_changes
 
 log = structlog.get_logger()
 
@@ -43,6 +44,10 @@ class CaptureInsight(BaseModel):
     participants: list[str] = Field(default_factory=list, description="Entities acting or referenced in the entry")
     locations: list[str] = Field(default_factory=list, description="Places grounded in the entry text")
     candidate_facts: list[str] = Field(default_factory=list, description="World-state claims implied by the entry")
+    changes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="What each candidate fact changes in the world: {statement, entities, state, relationship}",
+    )
     advances_thread: str = Field(default="", description="Open thread this entry advances, or empty string")
 
 
@@ -110,7 +115,7 @@ class CaptureInsightAgent(BaseAgent):
         # 2. Fetch open plot threads from Neo4j
         threads_result = await self.call_tool(
             "neo4j_list_plot_threads",
-            {"params": {"status": "active"}},
+            {"params": {"universe_id": str(universe_id), "unresolved": True}},
         )
         threads = self._parse_result(threads_result, "threads", [])
         open_threads = [str(t.get("title", "Untitled")) for t in threads]
@@ -133,10 +138,14 @@ class CaptureInsightAgent(BaseAgent):
 
         try:
             prediction = await asyncio.to_thread(_predict)
+            changes = parse_changes(getattr(prediction, "world_changes", None))
             return CaptureInsight(
+                changes=changes,
                 participants=list(prediction.participants or []),
                 locations=list(prediction.locations or []),
-                candidate_facts=list(prediction.candidate_facts or []),
+                # The same claims, so they are listed once: with their effect
+                # on the world when the model gave it.
+                candidate_facts=[c["statement"] for c in changes] or list(prediction.candidate_facts or []),
                 advances_thread=str(prediction.advances_thread or ""),
             )
         except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _predict)

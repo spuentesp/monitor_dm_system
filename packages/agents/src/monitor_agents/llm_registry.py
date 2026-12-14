@@ -84,6 +84,27 @@ T = TypeVar("T", bound=BaseModel)
 # =============================================================================
 
 
+# MiniMax models think before they answer, and the thinking counts against
+# ``max_tokens``. A limit sized for the answer alone (or LiteLLM's 4096 when it
+# does not know the model) can be spent before the answer starts, which comes
+# back empty. The total stays under what the Anthropic SDK accepts without
+# streaming (about 21,000).
+_THINKING_TOKENS = 16384
+_MAX_WITH_THINKING = 20480
+# At the default effort a turn of play took one to eight minutes, most of it
+# thinking. A saved ``output_config`` wins over this.
+_MINIMAX_EFFORT = {"effort": "low"}
+
+
+def with_room_to_think(provider: LLMProviderType, params: dict[str, Any]) -> dict[str, Any]:
+    """*params* with a short thinking effort, and a ``max_tokens`` that has room for it."""
+    if provider is not LLMProviderType.MINIMAX:
+        return params
+    answer = int(params.get("max_tokens") or _MAX_WITH_THINKING)
+    limit = max(answer, min(answer + _THINKING_TOKENS, _MAX_WITH_THINKING))
+    return {"output_config": _MINIMAX_EFFORT, **params, "max_tokens": limit}
+
+
 @dataclass
 class LLMClient:
     """
@@ -110,7 +131,7 @@ class LLMClient:
         **override_params: Any,
     ) -> T:
         """Call the underlying LLM and return a validated Pydantic instance."""
-        params = {**self.params, **override_params}
+        params = with_room_to_think(self.provider, {**self.params, **override_params})
         await enforce_owner_quota_async()
         if self.provider in (LLMProviderType.ANTHROPIC, LLMProviderType.MINIMAX):
             result = cast(
@@ -143,7 +164,7 @@ class LLMClient:
         **override_params: Any,
     ) -> str:
         """Run a plain text completion using the configured provider."""
-        params = {**self.params, **override_params}
+        params = with_room_to_think(self.provider, {**self.params, **override_params})
         await enforce_owner_quota_async()
         if self.provider in (LLMProviderType.ANTHROPIC, LLMProviderType.MINIMAX):
             response = await self._raw_client.messages.create(
@@ -185,7 +206,7 @@ class LLMClient:
         Provider-specific edge cases (tool calls, reasoning tokens, refusal
         events) are ignored — this is a plain-text stream surface.
         """
-        params = {**self.params, **override_params}
+        params = with_room_to_think(self.provider, {**self.params, **override_params})
         await enforce_owner_quota_async()
         if self.provider in (LLMProviderType.ANTHROPIC, LLMProviderType.MINIMAX):
 

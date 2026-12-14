@@ -30,7 +30,7 @@ import logging
 import time
 from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from langgraph.checkpoint.mongodb import MongoDBSaver
 from langgraph.graph import END, StateGraph
@@ -806,7 +806,8 @@ async def load_context(state: SceneState) -> dict[str, Any]:
         *prior_sp_facts,
         *[line for line in ledger_lines if line not in prior_sp_facts],
     ]
-    prior_facts = [f for f in state.established_facts if f not in state.director_notes]
+    prior_facts = [f for f in state.established_facts if f not in state.director_notes and not f.startswith(WORLD_NOW)]
+    world_now = await _world_now(universe_id)
     known = {*state.director_notes, *prior_facts}
 
     updates: dict[str, Any] = {
@@ -830,6 +831,8 @@ async def load_context(state: SceneState) -> dict[str, Any]:
             *state.director_notes,
             *prior_facts,
             *[stmt for stmt in canon_statements if stmt not in known],
+            # Last, because the Narrator keeps the most recent facts.
+            *([world_now] if world_now else []),
         ],
     }
 
@@ -969,6 +972,96 @@ async def run_combat_node(state: SceneState) -> dict[str, Any]:
     }
 
 
+WORLD_NOW = "WORLD NOW"
+
+
+async def _world_now(universe_id: Any) -> str:
+    """Who and what is in the world, and how it stands, in one line for the prompts.
+
+    Read from the graph every turn, so the GM and the Narrator go by what play
+    has changed: the dead stay dead, and a thing is with whoever holds it now.
+    """
+    if not universe_id:
+        return ""
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_data.tools.neo4j_tools import neo4j_world_now
+
+    try:
+        rows: list[dict[str, Any]] = await run_sync_read(neo4j_world_now, UUID(str(universe_id)))
+    except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the reminder (in _world_now)
+        logger.warning("load_context: the state of the world could not be read: %s", exc)
+        return ""
+    entries = []
+    for row in rows:
+        notes = [
+            *row["state_tags"],
+            *([f"owned by {row['owner']}"] if row["owner"] else []),
+            *([f"in {row['location']}"] if row["location"] else []),
+        ]
+        entries.append(f"{row['name']} ({'; '.join([row['entity_type'], *notes])})")
+    if not entries:
+        return ""
+    return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): " + " | ".join(
+        entries
+    )
+
+
+async def _world_change_proposals(
+    state: SceneState, result: dict[str, Any], witness_ids: list[str]
+) -> list[dict[str, Any]]:
+    """The turn's world changes as proposals, saved so that none is lost (P-8, DL-5).
+
+    Each one is stored pending with the turn as its evidence. A change that
+    cannot be stored still travels in the scene state, so the scene's end can
+    judge it.
+    """
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_agents.canonkeeper.world_changes import parse_world_change
+    from monitor_data.schemas.base import Authority, ProposalType
+    from monitor_data.schemas.proposed_changes import Evidence, ProposedChangeCreate
+    from monitor_data.tools.mongodb_tools import mongodb_create_proposed_change
+
+    try:
+        turn_id: UUID | None = UUID(str(result.get("turn_id") or ""))
+    except ValueError:
+        turn_id = None
+
+    proposals: list[dict[str, Any]] = []
+    for item in result.get("proposals") or []:
+        proposal = parse_world_change(item) if isinstance(item, dict) else None
+        if proposal is None:
+            # Not a sentence about the world: left as it came, for the judge.
+            proposals.append(item)
+            continue
+        content = proposal["content"]
+        content["witnesses"] = list(witness_ids)
+        content["evidence_refs"] = [f"scene:{state.scene_id}", *([f"turn:{turn_id}"] if turn_id else [])]
+        proposal.update(proposal_id=str(uuid4()), authority="system", proposer="Narrator", scene_id=str(state.scene_id))
+        if state.universe_id:
+            content["universe_id"] = str(state.universe_id)
+        try:
+            created: Any = await run_sync_read(
+                mongodb_create_proposed_change,
+                ProposedChangeCreate(
+                    scene_id=state.scene_id,
+                    story_id=state.story_id,
+                    turn_id=turn_id,
+                    change_type=ProposalType(proposal["change_type"]),
+                    proposal_type=proposal["proposal_type"],
+                    content=content,
+                    evidence=[Evidence(type="turn", ref_id=turn_id)] if turn_id else [],
+                    confidence=0.9,
+                    authority=Authority.SYSTEM,
+                    proposer="Narrator",
+                ),
+            )
+            proposal["proposal_id"] = str(created.proposal_id)
+        except Exception as exc:  # noqa: BLE001  # reason: the change still travels in the scene state (in _world_change_proposals)
+            logger.warning("narrate: world change could not be stored: %s", exc)
+        proposals.append(proposal)
+    return proposals
+
+
 async def narrate(state: SceneState) -> dict[str, Any]:
     """
     S4/S5: Narrator generates GM prose and persists the turn to MongoDB.
@@ -1056,8 +1149,8 @@ async def narrate(state: SceneState) -> dict[str, Any]:
         story_state=state.story_state,
     )
     PersistenceService.clear_scene_runtime_cache(state.scene_id)
-    proposals = result.get("proposals", [])
     witness_ids = cast.witness_ids()
+    proposals = await _world_change_proposals(state, result, witness_ids)
     if state.universe_id:
         for p in proposals:
             p["universe_id"] = str(state.universe_id)

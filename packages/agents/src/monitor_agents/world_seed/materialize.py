@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from monitor_agents.canonkeeper.world_changes import entity_key
 from monitor_agents.world_seed.models import StartOption, WorldSeedResult
 from monitor_agents.world_seed.seed import WorldSeed
 
@@ -305,7 +306,7 @@ async def _entity_name_to_id(universe_id: str, name: str) -> str | None:
     def _lookup() -> str | None:
         listing = neo4j_list_entities(EntityFilter(universe_id=_uuid(universe_id), limit=200))
         for entity in getattr(listing, "entities", []) or []:
-            if (entity.name or "").strip().lower() == name.strip().lower():
+            if entity_key(entity.name) == entity_key(name):
                 return str(entity.id)
         return None
 

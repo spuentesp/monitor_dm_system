@@ -768,11 +768,10 @@ def neo4j_list_plot_threads(params: PlotThreadFilter) -> PlotThreadListResponse:
     List plot threads with filtering (DL-6).
 
     Supports filtering by:
-    - story_id
+    - story_id, universe_id or entity_id (one of them is required)
     - thread_type
-    - status
+    - status, or unresolved
     - priority
-    - entity_id (threads involving this entity)
 
     Authority: All agents
     Use Case: ST-1, CF-3
@@ -792,6 +791,13 @@ def neo4j_list_plot_threads(params: PlotThreadFilter) -> PlotThreadListResponse:
     if params.story_id:
         where_clauses.append("t.story_id = $story_id")
         query_params["story_id"] = str(params.story_id)
+
+    if params.universe_id:
+        where_clauses.append("EXISTS { MATCH (s:Story {id: t.story_id}) WHERE s.universe_id = $universe_id }")
+        query_params["universe_id"] = str(params.universe_id)
+
+    if params.unresolved:
+        where_clauses.append("t.status IN ['open', 'active', 'advanced']")
 
     if params.thread_type:
         where_clauses.append("t.thread_type = $thread_type")

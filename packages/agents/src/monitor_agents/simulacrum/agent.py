@@ -59,6 +59,9 @@ class SimulacrumAgent(BaseAgent):
         # 1. Fetch active agendas from Neo4j
         agendas = await self.call_tool("neo4j_list_agendas", {"universe_id": str(universe_id), "status": "active"})
 
+        # What a player's character does is the player's to say.
+        agendas = [a for a in agendas or [] if not a.get("is_player")]
+
         if not agendas:
             logger.info(f"No active agendas found for universe {universe_id}. Simulation skipped.")
             return []
@@ -124,6 +127,7 @@ class SimulacrumAgent(BaseAgent):
                                         "owner_name": owner_name,
                                         "tick": final_res.clock_tick,
                                         "move_details": final_res.final_decision,
+                                        "move_summary": final_res.summary,
                                         "reasoning": f"Opp: {opp_res.reasoning} | Real: {real_res.reasoning}",
                                     },
                                     "magnitude": 5,

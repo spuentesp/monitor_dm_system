@@ -70,13 +70,20 @@ def neo4j_create_agenda(params: dict[str, Any]) -> dict[str, Any]:
 def neo4j_list_agendas(universe_id: UUID, status: str | None = "active") -> list[dict[str, Any]]:
     """
     List agendas for a universe, optionally filtered by status.
+
+    The agenda of someone dead or destroyed is not active, whatever its status
+    says: nobody is left to pursue it.
     """
     client = get_neo4j_client()
     query = """
     MATCH (a:Agenda)-[:IN_UNIVERSE]->(u:Universe {id: $uid})
     WHERE ($status IS NULL OR a.status = $status)
     OPTIONAL MATCH (owner)-[:DRIVEN_BY]->(a)
-    RETURN a {.*, owner_id: owner.id, owner_name: owner.name} as agenda
+    WITH a, owner
+    WHERE coalesce($status, '') <> 'active'
+       OR none(tag IN coalesce(owner.state_tags, []) WHERE tag IN ['dead', 'destroyed'])
+    RETURN a {.*, owner_id: owner.id, owner_name: owner.name,
+        is_player: EXISTS { (owner)-[:PARTICIPATES]->(:Story) }} as agenda
     ORDER BY a.created_at DESC
     """
     res = client.execute_read(query, {"uid": str(universe_id), "status": status})

@@ -18,7 +18,7 @@ import litellm
 from monitor_data.db.postgres import PostgresClient
 from monitor_data.schemas.llm_config import LLMProviderType, ModelRole
 
-from monitor_agents.llm_registry import LLMClient, LLMRegistry
+from monitor_agents.llm_registry import LLMClient, LLMRegistry, with_room_to_think
 
 log = structlog.get_logger()
 
@@ -629,6 +629,7 @@ def get_dspy_lm(
     # Allow callers to raise the output-token cap for extraction-heavy modules.
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
+    kwargs = with_room_to_think(client.provider, kwargs)
     # Prompt caching: pass cache_control headers for supported providers.
     # For Anthropic, litellm supports cache_control via the messages API.
     # For OpenAI, automatic prompt caching is enabled by default on gpt-4o+.

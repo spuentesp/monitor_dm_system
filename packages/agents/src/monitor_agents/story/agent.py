@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MAX_MOVE_STATEMENT = 600
+
 # The arc phases a story moves through. The model picks one; the phase order
 # itself is a contract, not a heuristic.
 ARC_PHASES = ("rising_action", "climax", "falling_action", "resolution", "new_thread")
@@ -761,8 +763,12 @@ class StoryAgent(BaseAgent):
             for p in proposals:
                 change_type = p.get("change_type")
                 actor_id = p["content"].get("actor_id")
-                actor_name = p["content"].get("actor_name", "Unknown")
-                move_details = p["content"].get("move_details", p["summary"])
+                actor_name = p["content"].get("actor_name") or p["content"].get("owner_name") or "Unknown"
+                # A fact is one statement. A long move keeps its full text in
+                # the properties and is stated by its summary.
+                move_details = p["content"].get("move_details") or p["summary"]
+                if len(move_details) > _MAX_MOVE_STATEMENT:
+                    move_details = str(p["content"].get("move_summary") or p["summary"])[:_MAX_MOVE_STATEMENT]
 
                 if change_type == "clock_advance" and actor_id:
                     # Progress a specific objective clock in Neo4j
