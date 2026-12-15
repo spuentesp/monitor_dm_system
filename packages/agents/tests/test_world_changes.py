@@ -451,3 +451,15 @@ async def test_the_note_about_time_is_not_canon_when_the_model_is_down(monkeypat
     )
     result = await keeper.check_live_entry(uuid4(), "Just after that she does not speak")
     assert result["has_contradiction"] is False
+
+
+@pytest.mark.asyncio
+async def test_the_session_log_keeps_when_and_how_a_claim_happened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """'Tomás opened his smithy this morning, alive and well' became 'Tomás owns his smithy'."""
+    agent = GmTableAgent()
+    monkeypatch.setattr(agent, "call_tool", AsyncMock(return_value=[]))
+    ask = AsyncMock(return_value=MagicMock(statements=[]))
+    monkeypatch.setattr(agent, "call_llm_structured", ask)
+    await agent.extract_session_log(universe_id=uuid4(), log_text="Tomás abrió su herrería esta mañana")
+    system = ask.await_args.args[1][0]["content"]
+    assert "never soften a claim" in system and "language of the log" in system
