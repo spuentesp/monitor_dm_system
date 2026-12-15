@@ -31,12 +31,13 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
-from monitor_data.tenancy import acting_owner
+from monitor_data.tenancy import OwnerViolationError, acting_owner
+from monitor_data.usage import QuotaExceededError
 from monitor_data.schemas.agent_responses import (
     CanonKeeperDecision,
     CanonKeeperVerdict,
 )
-from monitor_data.schemas.base import ProposalStatus
+from monitor_data.schemas.base import PlotThreadType, ProposalStatus
 from monitor_data.schemas.book_graph import BookTree
 from monitor_data.tools.neo4j_tools.book_tree import neo4j_delete_book_tree, neo4j_merge_book_tree
 from monitor_data.tools.neo4j_tools.mechanics import (
@@ -50,6 +51,7 @@ from pydantic import BaseModel
 from monitor_agents.base import BaseAgent
 from monitor_agents.canonkeeper.canonkeeper_support import gate_entity_proposals
 from monitor_agents.canonkeeper.transition_rules import TransitionViolation
+from monitor_agents.canonkeeper.world_changes import EXCLUSIVE_END, WORLD_CHANGE, entity_key
 from monitor_agents.commit_dispatcher import CommitDispatcherMixin
 from monitor_agents.canonkeeper.canonkeeper import (
     CanonKeeperReasoningModule,
@@ -171,6 +173,9 @@ def _derive_detail_level(
     return "sketched" if has_props else "stub"
 
 
+_JUST_NOW = "The new fact has just happened, after everything above, unless it says that it is older."
+
+
 class CanonKeeper(CommitDispatcherMixin, BaseAgent):
     """
     Evaluates world-state proposals and commits accepted changes to Neo4j.
@@ -208,6 +213,11 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
     # Entity type normalization (for proposal payloads)
     # ------------------------------------------------------------------
     _ENTITY_TYPE_MAP = {
+        "character": "character",
+        "location": "location",
+        "object": "object",
+        "faction": "faction",
+        "organization": "organization",
         "npc": "character",
         "creature": "character",
         "monster": "character",
@@ -490,7 +500,8 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 "Contradiction detection failed, using heuristic fallback",
                 exc_info=True,
             )
-            return self._heuristic_contradiction_check(new_fact, context)
+            # The note about time is for the model: word matching would take it for canon.
+            return self._heuristic_contradiction_check(new_fact, [line for line in context if line != _JUST_NOW])
 
     def _heuristic_contradiction_check(self, new_fact: str, context: list[str]) -> dict[str, Any]:
         """Simple heuristic contradiction detection as fallback."""
@@ -536,7 +547,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not entry:
             return {"has_contradiction": False, "explanation": ""}
 
-        facts = await self._fetch_canon_facts(universe_id)
+        facts = [*await self._fetch_canon_facts(universe_id), *await self._world_now_facts(universe_id)]
         axioms = await self._fetch_canon_axioms(universe_id)
 
         context_lines = []
@@ -551,7 +562,9 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not context:
             return {"has_contradiction": False, "explanation": ""}
 
-        return await self.verify_fact(entry, context_lines)
+        # It is a log of the table: without the time, a check excuses anything
+        # with "it could have happened before".
+        return await self.verify_fact(entry, [*context_lines, _JUST_NOW])
 
     # ------------------------------------------------------------------
     # Primary entry points
@@ -604,22 +617,38 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         world_rules = await self._fetch_world_rules(scene_id)
         protected_entities = await self._fetch_protected_entities(scene_id)
 
+        play_verdicts = await self._judge_world_changes(proposals)
+
         for proposal in proposals:
-            verdict = await self._evaluate_single(
-                proposal=proposal,
-                world_rules=world_rules,
-                protected_entities=protected_entities,
-            )
-            verdicts.append(verdict)
+            try:
+                if await self._already_decided(proposal):
+                    continue
+                verdict = play_verdicts.get(str(proposal.get("proposal_id"))) or await self._evaluate_single(
+                    proposal=proposal,
+                    world_rules=world_rules,
+                    protected_entities=protected_entities,
+                )
+                verdicts.append(verdict)
 
-            # Commit immediately on ACCEPT so partial batches are durable
-            if verdict.decision == CanonKeeperDecision.ACCEPTED:
-                await self._commit_to_neo4j(verdict, proposal)
-            elif verdict.decision == CanonKeeperDecision.REJECTED:
-                await self._record_visual_identity_rejection(proposal, verdict)
+                # Commit immediately on ACCEPT so partial batches are durable
+                if verdict.decision == CanonKeeperDecision.ACCEPTED:
+                    await self._commit_to_neo4j(verdict, proposal)
+                elif verdict.decision == CanonKeeperDecision.REJECTED:
+                    await self._record_visual_identity_rejection(proposal, verdict)
 
-            # Record verdict in MongoDB for audit trail
-            await self._record_verdict(scene_id, verdict, proposal)
+                # Record verdict in MongoDB for audit trail
+                await self._record_verdict(scene_id, verdict, proposal)
+            except (QuotaExceededError, OwnerViolationError):
+                raise
+            except Exception as exc:  # noqa: BLE001  # reason: one change that fails must not lose the others; it stays pending (in evaluate_proposals)
+                logger.exception("CanonKeeper could not process proposal %s", proposal.get("proposal_id"))
+                await RoleplayErrorRecorder.record(
+                    source=RoleplayErrorSource.CANONKEEPER,
+                    category=RoleplayErrorCategory.CANONKEEPER_WRITE_FAILED,
+                    message=str(exc),
+                    fatal=False,
+                    scene_id=scene_id,
+                )
 
         return verdicts
 
@@ -848,7 +877,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
 
     async def _canon_context_lines(self, universe_id: UUID) -> list[str]:
         """Assemble the canon context lines (axioms first, then facts)."""
-        facts = await self._fetch_canon_facts(universe_id)
+        facts = [*await self._fetch_canon_facts(universe_id), *await self._world_now_facts(universe_id)]
         axioms = await self._fetch_canon_axioms(universe_id)
         lines = [f"Axiom: {a.get('statement')}" for a in axioms if a.get("statement")]
         lines += [f"Fact: {f.get('statement')}" for f in facts if f.get("statement")]
@@ -860,7 +889,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         Fetched once per check so the focused-context builder has everything
         it needs to decide what bears on a candidate.
         """
-        facts = await self._fetch_canon_facts(universe_id)
+        facts = [*await self._fetch_canon_facts(universe_id), *await self._world_now_facts(universe_id)]
         axioms = await self._fetch_canon_axioms(universe_id)
         # The names are only needed to narrow a context; an empty canon has
         # nothing to narrow.
@@ -2103,6 +2132,85 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             decided_at=datetime.now(UTC),
         )
 
+    async def _judge_world_changes(self, proposals: list[dict[str, Any]]) -> dict[str, CanonKeeperVerdict]:
+        """Verdicts for the changes the Narrator told the player, by proposal id.
+
+        The player has already seen these happen, so they are not weighed
+        against the canon like a claim is: a change differs from what was true
+        before, and rejecting it for that leaves a world that denies the story.
+        The one thing that can stop a change is an axiom of the world.
+        """
+        changes = [p for p in proposals if p.get("proposal_type") == WORLD_CHANGE and p.get("proposal_id")]
+        if not changes:
+            return {}
+        axioms: dict[str, str] = {}
+        for universe_id in {str(p.get("universe_id") or "") for p in changes} - {""}:
+            found = await self._fetch_canon_axioms(UUID(universe_id))
+            axioms[universe_id] = "\n".join(f"- {a['statement']}" for a in found if a.get("statement"))
+        at_once = asyncio.Semaphore(4)
+
+        async def judge(proposal: dict[str, Any]) -> CanonKeeperVerdict:
+            rules = axioms.get(str(proposal.get("universe_id") or ""), "")
+            broken = ""
+            if rules:
+                async with at_once:
+                    policy = await asyncio.to_thread(
+                        self._policy_check,
+                        proposal_content=json.dumps(proposal.get("content", {}), default=str),
+                        protected_entities="[]",
+                        world_rules=rules,
+                    )
+                if policy.violation_found.strip().upper() == "YES":
+                    broken = str(policy.violation_detail)
+            return CanonKeeperVerdict(
+                proposal_id=proposal["proposal_id"],
+                decision=CanonKeeperDecision.REJECTED if broken else CanonKeeperDecision.ACCEPTED,
+                reasoning=f"Breaks a rule of this world: {broken}" if broken else "It happened in play.",
+                canon_node_type=proposal.get("change_type", "fact"),
+                canon_properties={},
+                decided_at=datetime.now(UTC),
+            )
+
+        results = await asyncio.gather(*(judge(p) for p in changes), return_exceptions=True)
+        verdicts: dict[str, CanonKeeperVerdict] = {}
+        for proposal, result in zip(changes, results, strict=True):
+            if isinstance(result, QuotaExceededError | OwnerViolationError):
+                raise result
+            if isinstance(result, BaseException):
+                # The full evaluation answers for this one.
+                logger.warning("World change %s could not be judged: %s", proposal["proposal_id"], result)
+                continue
+            verdicts[str(proposal["proposal_id"])] = result
+        return verdicts
+
+    async def _world_now_facts(self, universe_id: UUID) -> list[dict[str, Any]]:
+        """How everyone and everything stands now, as facts for the contradiction checks.
+
+        Facts say what happened. Without this a check cannot tell that a dead
+        man who sells a sword is a conflict: he could have sold it before.
+        """
+        try:
+            rows = await self.call_tool("neo4j_world_now", {"universe_id": str(universe_id)})
+        except Exception as exc:  # noqa: BLE001  # reason: the checks go on with the facts alone (in _world_now_facts)
+            logger.warning("The current state of %s could not be read: %s", universe_id, exc)
+            return []
+        if isinstance(rows, str):
+            try:
+                rows = json.loads(rows)
+            except json.JSONDecodeError:
+                return []
+        stands = [
+            f"{row['name']} is {', '.join(row['state_tags'])}"
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and row.get("state_tags")
+        ]
+        return [
+            {
+                "statement": f"Right now, {stand}."
+            }
+            for stand in stands
+        ]
+
     async def _evaluate_single(
         self,
         proposal: dict[str, Any],
@@ -2279,6 +2387,15 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             )
             return
 
+        # Play and openings name people who are already in the world. They are
+        # the same people, not new ones with the same name.
+        if payload.get("is_archetype") is False:
+            known = await self._world_entities(str(proposal.get("universe_id") or ""))
+            existing = known.get(entity_key(entity_name))
+            if existing:
+                self._store_neo4j_id_on_proposal(proposals_coll, str(proposal_id), {"id": existing["id"]})
+                return
+
         entity_type, sub_type = self._normalise_entity_type(payload, verdict)
 
         result_text = await self.call_tool(
@@ -2359,7 +2476,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         deciding proposal is persisted. No-op for any other proposal shape.
         """
         payload = proposal.get("payload", {}) or proposal.get("content", {}) or {}
-        if payload.get("operation") != "set_visual_identity":
+        if not isinstance(payload, dict) or payload.get("operation") != "set_visual_identity":
             return
         visual_identity = payload.get("visual_identity") or {}
         identity_id = visual_identity.get("identity_id")
@@ -2791,7 +2908,9 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         source_id_strs: Any,
         verdict: CanonKeeperVerdict,
     ) -> None:
-        raw_state_props = verdict.canon_properties or proposal.get("payload", {}) or proposal.get("content", {})
+        own_props = proposal.get("payload") or proposal.get("content") or {}
+        # The proposal names its entity by id; the verdict's copy is the model's.
+        raw_state_props = own_props if own_props.get("entity_id") else verdict.canon_properties or own_props
         state_params = _normalise_state_tag_update(raw_state_props)
 
         if state_params.get("entity_id") and (state_params.get("add_tags") or state_params.get("remove_tags")):
@@ -2812,6 +2931,210 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 "mongodb_update_npc_profile",
                 {"entity_id": str(entity_id), "params": profile_updates},
             )
+
+    # A state or a relationship that becomes true ends these. Changes are applied
+    # in the order of the turns, so when a scene first buries someone and later
+    # shows them hurt but alive, the later turn is what stands.
+    _ENDS_TAGS = {
+        "dead": ["alive", "wounded", "unconscious"],
+        "alive": ["dead"],
+        "wounded": ["dead"],
+        "unconscious": ["dead"],
+        "destroyed": ["damaged"],
+    }
+    _ENDS_RELATIONSHIPS = {"HOSTILE_TO": "ALLIED_WITH", "ALLIED_WITH": "HOSTILE_TO"}
+    _SYMMETRIC = frozenset({"ALLIED_WITH", "HOSTILE_TO", "KNOWS"})
+
+    async def _world_entities(self, universe_id: str) -> dict[str, dict[str, Any]]:
+        """The world's entity instances by ``entity_key`` (the oldest wins)."""
+        if not universe_id:
+            return {}
+        found: dict[str, dict[str, Any]] = {}
+        offset = 0
+        while True:
+            raw = await self.call_tool(
+                "neo4j_list_entities",
+                {
+                    "filters": {
+                        "universe_id": universe_id,
+                        "is_archetype": False,
+                        "limit": 1000,
+                        "offset": offset,
+                        "sort_order": "asc",
+                    }
+                },
+            )
+            page = self._parse_tool_result(raw).get("entities") or []
+            for entity in page:
+                key = entity_key(entity.get("name"))
+                if key and entity.get("id"):
+                    found.setdefault(key, {"id": str(entity["id"]), "name": entity.get("name")})
+            if len(page) < 1000:
+                return found
+            offset += 1000
+
+    async def _commit_world_change(
+        self,
+        proposals_coll: Any,
+        proposal_id: str,
+        proposal: dict[str, Any],
+        source_id_strs: Any,
+        verdict: CanonKeeperVerdict,
+    ) -> None:
+        """Apply a change that happened in play (P-8, DL-3, DL-14).
+
+        The sentence becomes a fact about the entities it names. The state and
+        the relationship it carries change the entities themselves.
+        """
+        content = proposal.get("content") or {}
+        known = await self._world_entities(str(proposal.get("universe_id") or ""))
+
+        def find(name: Any) -> str | None:
+            return (known.get(entity_key(name)) or {}).get("id")
+
+        names = content.get("entities") or []
+        unknown = [name for name in names if not find(name)]
+        if unknown:
+            logger.warning("World change %s names entities the world does not have: %s", proposal_id, unknown)
+
+        # The entities first: if one of these fails, the proposal stays pending
+        # and no fact claims what the graph does not show.
+        state = content.get("state") or {}
+        entity_id = find(state.get("entity"))
+        if entity_id:
+            add = list(state.get("add_tags") or [])
+            remove = [*(state.get("remove_tags") or []), *(t for tag in add for t in self._ENDS_TAGS.get(tag, []))]
+            result = await self.call_tool(
+                "neo4j_update_state_tags",
+                {"params": {"entity_id": entity_id, "add_tags": add, "remove_tags": remove}},
+            )
+            self._check_tool_error(result, "neo4j_update_state_tags")
+
+        rel = content.get("relationship") or {}
+        from_id, to_id = find(rel.get("from")), find(rel.get("to"))
+        if from_id and to_id and from_id != to_id:
+            await self._apply_relationship_change(
+                from_id, str(rel["type"]), to_id, ended=bool(rel.get("ended")), evidence=content.get("evidence_refs")
+            )
+        elif to_id and not from_id and rel.get("type") == "OWNS" and not rel.get("ended"):
+            # Taken by someone the world does not know: at least it is no longer
+            # with whoever had it.
+            await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
+
+        fact = await self.call_tool(
+            "neo4j_create_fact",
+            {
+                "params": {
+                    "universe_id": proposal.get("universe_id") or "",
+                    "statement": content.get("statement") or proposal.get("summary") or "",
+                    "fact_type": "occurrence",
+                    "entity_ids": list(dict.fromkeys(i for i in map(find, names) if i)),
+                    "canon_level": "canon",
+                    "confidence": 1.0,
+                    "authority": "gm",
+                    "time_ref": content.get("time_ref") or proposal.get("time_ref"),
+                    "witnesses": content.get("witnesses") or [],
+                    "properties": {
+                        "evidence_refs": content.get("evidence_refs") or [],
+                        "proposal_id": proposal_id,
+                    },
+                }
+            },
+        )
+        self._check_tool_error(fact, "neo4j_create_fact")
+        self._store_neo4j_id_on_proposal(proposals_coll, proposal_id, fact)
+
+    async def commit_reviewed_change(self, proposal: dict[str, Any], universe_id: UUID) -> None:
+        """Apply a change a person accepted in the review queue (CF-8).
+
+        Raises when it could not be applied; the caller keeps it pending.
+        """
+        from monitor_data.db.mongodb import get_mongodb_client
+
+        proposal_id = str(proposal["proposal_id"])
+        content = dict(proposal.get("content") or {})
+        if not content.get("entities"):
+            content["entities"] = [*(content.get("participants") or []), *(content.get("locations") or [])]
+        if not content.get("evidence_refs"):
+            refs = [f"{e.get('type')}:{e.get('ref_id')}" for e in proposal.get("evidence") or [] if isinstance(e, dict)]
+            content["evidence_refs"] = refs or [str(proposal.get("source") or f"proposal:{proposal_id}")]
+        await self._commit_world_change(
+            get_mongodb_client().get_collection("proposed_changes"),
+            proposal_id,
+            {**proposal, "content": content, "universe_id": str(universe_id)},
+            None,
+            CanonKeeperVerdict(
+                proposal_id=UUID(proposal_id),
+                decision=CanonKeeperDecision.ACCEPTED,
+                reasoning="Accepted during human review",
+                confidence=1.0,
+            ),
+        )
+
+    async def _already_decided(self, proposal: dict[str, Any]) -> bool:
+        """Whether a person decided this change in the review queue already."""
+        if proposal.get("proposal_type") != WORLD_CHANGE or not proposal.get("proposal_id"):
+            return False
+        raw = await self.call_tool("mongodb_get_proposed_change", {"proposal_id": str(proposal["proposal_id"])})
+        status = self._parse_tool_result(raw).get("status")
+        return status is not None and status != ProposalStatus.PENDING.value
+
+    async def _apply_relationship_change(
+        self, from_id: str | None, rel_type: str, to_id: str, *, ended: bool, evidence: Any
+    ) -> None:
+        """Make one relationship true, or end it, with whatever it contradicts.
+
+        ``from_id`` is ``None`` when the new owner is not in the world.
+        """
+        edges: list[dict[str, Any]] = []
+        if from_id:
+            raw = await self.call_tool("neo4j_list_relationships", {"params": {"entity_id": from_id, "limit": 1000}})
+            edges = list(self._parse_tool_result(raw).get("relationships") or [])
+        if EXCLUSIVE_END.get(rel_type) == "to":
+            raw = await self.call_tool("neo4j_list_relationships", {"params": {"entity_id": to_id, "limit": 1000}})
+            edges += list(self._parse_tool_result(raw).get("relationships") or [])
+
+        pair = (from_id, to_id)
+        already = False
+        over: dict[str, None] = {}
+        for edge in edges:
+            kind = edge.get("rel_type")
+            ends = (str(edge.get("from_entity_id")), str(edge.get("to_entity_id")))
+            same_pair = ends == pair or (kind in self._SYMMETRIC and ends == pair[::-1])
+            if kind == rel_type and same_pair:
+                if ended:
+                    over[str(edge["relationship_id"])] = None
+                else:
+                    already = True
+            elif ended:
+                continue
+            elif (kind == self._ENDS_RELATIONSHIPS.get(rel_type) and same_pair) or (
+                kind == rel_type
+                and (
+                    (EXCLUSIVE_END.get(rel_type) == "to" and ends[1] == to_id)
+                    or (EXCLUSIVE_END.get(rel_type) == "from" and ends[0] == from_id)
+                )
+            ):
+                over[str(edge["relationship_id"])] = None
+
+        for relationship_id in over:
+            result = await self.call_tool("neo4j_delete_relationship", {"relationship_id": relationship_id})
+            self._check_tool_error(result, "neo4j_delete_relationship")
+        if ended or already or not from_id:
+            return
+        result = await self.call_tool(
+            "neo4j_create_relationship",
+            {
+                "params": {
+                    "from_entity_id": from_id,
+                    "to_entity_id": to_id,
+                    "rel_type": rel_type,
+                    "category": self._REL_CATEGORY_MAP.get(rel_type, "generic"),
+                    "properties": {"canon_level": "canon", "authority": "gm", "evidence_refs": list(evidence or [])},
+                }
+            },
+        )
+        self._check_tool_error(result, "neo4j_create_relationship")
 
     # ------------------------------------------------------------------
     # Commit helpers — extract reusable patterns from _commit_to_neo4j
@@ -3256,13 +3579,15 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             )
             return
 
+        category = str(payload.get("category") or "mystery").lower()
         result_text = await self.call_tool(
             "neo4j_create_plot_thread",
             {
                 "params": {
                     "story_id": str(story_id),
                     "title": payload.get("title", "Untitled Thread"),
-                    "thread_type": payload.get("category", "mystery"),
+                    # Openings also use categories such as "threat" or "promise".
+                    "thread_type": category if category in set(PlotThreadType) else "subplot",
                     "status": "open",
                     "priority": payload.get("priority", "minor"),
                     "urgency": payload.get("urgency", "low"),
@@ -3371,6 +3696,28 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 "review_reason": proposal.get("review_reason") if proposal else None,
             },
         )
+        # A stored change also leaves the pending queue, or the wrap-up and the
+        # review page would go on asking about something already decided.
+        decided = verdict.decision in (CanonKeeperDecision.ACCEPTED, CanonKeeperDecision.REJECTED)
+        if decided and proposal and proposal.get("proposal_type") == WORLD_CHANGE and proposal.get("proposal_id"):
+            result = await self.call_tool(
+                "mongodb_update_proposed_change",
+                {
+                    "proposal_id": str(proposal["proposal_id"]),
+                    "params": {
+                        "status": verdict.decision.value,
+                        "decision_metadata": {
+                            "decided_by": "CanonKeeper",
+                            "decided_at": verdict.decided_at.isoformat(),
+                            "reason": verdict.reasoning[:2000],
+                            "canonical_ref": self._last_commit_neo4j_id
+                            if verdict.decision == CanonKeeperDecision.ACCEPTED
+                            else None,
+                        },
+                    },
+                },
+            )
+            self._check_tool_error(result, "mongodb_update_proposed_change")
 
     # ------------------------------------------------------------------
     # Context fetch helpers

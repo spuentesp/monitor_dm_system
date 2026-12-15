@@ -38,6 +38,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from monitor_agents.base import BaseAgent
+from monitor_agents.canonkeeper.world_changes import RELATIONSHIPS_DESC, STATE_TAGS_DESC, parse_world_change
 from monitor_data.schemas.llm_config import ModelRole
 from monitor_data.schemas.world_clock import (
     WorldClockAdvanceResult,
@@ -130,12 +131,50 @@ class ComplicationSuggestions(BaseModel):
     rationale: str = Field(default="", description="Why these complications fit now")
 
 
+class SessionLogState(BaseModel):
+    """The new state of one entity."""
+
+    entity: str = Field(default="", description="Exact name from KNOWN NAMES")
+    add_tags: list[str] = Field(default_factory=list, description=STATE_TAGS_DESC)
+    remove_tags: list[str] = Field(default_factory=list, description="Tags that stop being true")
+
+
+class SessionLogRelationship(BaseModel):
+    """A relationship that starts or stops being true."""
+
+    from_entity: str = Field(default="", description="Exact name from KNOWN NAMES")
+    type: str = Field(default="", description=RELATIONSHIPS_DESC)
+    to_entity: str = Field(default="", description="Exact name from KNOWN NAMES")
+    ended: bool = False
+
+
 class SessionLogStatement(BaseModel):
     """One world-state claim extracted from a pasted session log."""
 
     statement: str = Field(description="A single world-state claim ('the key is now with Mira')")
     participants: list[str] = Field(default_factory=list, description="Characters involved")
     locations: list[str] = Field(default_factory=list, description="Locations involved")
+    entities: list[str] = Field(
+        default_factory=list, description="Exact names of everyone and everything the statement is about"
+    )
+    state: SessionLogState | None = Field(default=None, description="The state it changes, if any")
+    relationship: SessionLogRelationship | None = Field(default=None, description="The relationship it changes, if any")
+
+    def world_change(self) -> dict[str, Any]:
+        """What this changes: ``entities``, ``state`` and ``relationship``."""
+        link = self.relationship
+        parsed = parse_world_change(
+            {
+                "summary": self.statement,
+                "entities": [*self.entities, *self.participants, *self.locations],
+                "state": self.state.model_dump() if self.state else None,
+                "relationship": {"from": link.from_entity, "type": link.type, "to": link.to_entity, "ended": link.ended}
+                if link
+                else None,
+            }
+        )
+        content = parsed["content"] if parsed else {}
+        return {key: content.get(key) for key in ("entities", "state", "relationship")}
 
 
 class SessionLogExtraction(BaseModel):
@@ -489,10 +528,8 @@ class GmTableAgent(BaseAgent):
         story_id: UUID | None = None,
     ) -> ComplicationSuggestions:
         """On-demand complications that press on the story's open threads."""
-        thread_args: dict[str, Any] = {"params": {"status": "active"}}
-        if story_id is not None:
-            thread_args = {"params": {"status": "active", "story_id": str(story_id)}}
-        threads_result = await self.call_tool("neo4j_list_plot_threads", thread_args)
+        scope = {"story_id": str(story_id)} if story_id else {"universe_id": str(universe_id)}
+        threads_result = await self.call_tool("neo4j_list_plot_threads", {"params": {**scope, "unresolved": True}})
         threads = _parse_tool_result(threads_result, "threads", []) or []
         open_threads = [
             f"- {t.get('title', 'Untitled')}: {t.get('gm_notes') or t.get('description') or ''}"
@@ -559,7 +596,14 @@ class GmTableAgent(BaseAgent):
                         "statement ('the key is now with Mira', 'the docks burned', "
                         "'the baron is dead'). Only extract changes the log actually "
                         "establishes — no dialogue, no speculation, no trivia. "
-                        "Prefer canonical names from the KNOWN NAMES list."
+                        "Keep what the log says about when, and about the state of who "
+                        "acts ('this morning, alive and well'): never soften a claim, "
+                        "since the review checks it against the canon. Write in the "
+                        "language of the log. "
+                        "Prefer canonical names from the KNOWN NAMES list. When a claim "
+                        "changes the state of someone or something, or a relationship, "
+                        "also fill in state or relationship. "
+                        f"{STATE_TAGS_DESC} {RELATIONSHIPS_DESC}"
                     ),
                 },
                 {

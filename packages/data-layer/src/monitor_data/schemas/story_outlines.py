@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from monitor_data.schemas.base import (
     ArcTemplate,
@@ -297,9 +297,15 @@ class PlotThreadResponse(BaseModel):
 
 
 class PlotThreadFilter(BaseModel):
-    """Filter for listing plot threads."""
+    """Filter for listing plot threads.
+
+    One of ``story_id``, ``universe_id`` and ``entity_id`` is required: without
+    them the list would hold the threads of every world, of every owner.
+    """
 
     story_id: UUID | None = None
+    universe_id: UUID | None = Field(None, description="Show the threads of the stories of this universe")
+    unresolved: bool = Field(default=False, description="Only threads that are open, active or advanced")
     thread_type: PlotThreadType | None = None
     status: PlotThreadStatus | None = None
     priority: ThreadPriority | None = None
@@ -311,6 +317,12 @@ class PlotThreadFilter(BaseModel):
         description="Sort field: created_at, updated_at, priority, urgency",
     )
     sort_order: str = Field(default="desc", description="Sort order: asc, desc", pattern="^(asc|desc)$")
+
+    @model_validator(mode="after")
+    def _has_a_scope(self) -> "PlotThreadFilter":
+        if not (self.story_id or self.universe_id or self.entity_id):
+            raise ValueError("story_id, universe_id or entity_id is required to list plot threads")
+        return self
 
 
 class PlotThreadListResponse(BaseModel):

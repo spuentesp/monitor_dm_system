@@ -169,8 +169,9 @@ async def format_response(state: WorldBuildingState) -> dict[str, Any]:
     if committed > 0:
         created_items = []
         for p in proposals[:committed]:
-            p_type = p.get("proposal_type", "element")
-            name = p.get("payload", {}).get("name") or p.get("payload", {}).get("statement", "")[:50]
+            p_type = p.get("change_type") or p.get("proposal_type", "element")
+            detail = p.get("payload") or p.get("content") or {}
+            name = detail.get("name") or detail.get("statement", "")[:50]
             if name:
                 created_items.append(f"  - {p_type.title()}: **{name}**")
 

@@ -84,8 +84,12 @@ class TestParseResult:
         assert result == {"key": "value"}
 
     def test_parse_non_dict_non_string(self):
-        result = self.agent._parse_result([1, 2, 3], "key", None)
+        result = self.agent._parse_result(3, "key", None)
         assert result is None
+
+    def test_parse_list_result(self):
+        """``neo4j_list_facts`` answers with the list itself, not with a dict."""
+        assert self.agent._parse_result([1, 2, 3], "facts", []) == [1, 2, 3]
 
 
 # ===========================================================================
