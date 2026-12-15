@@ -2932,8 +2932,16 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 {"entity_id": str(entity_id), "params": profile_updates},
             )
 
-    # A state or a relationship that becomes true ends these.
-    _ENDS_TAGS = {"dead": ["alive", "wounded", "unconscious"], "alive": ["dead"], "destroyed": ["damaged"]}
+    # A state or a relationship that becomes true ends these. Changes are applied
+    # in the order of the turns, so when a scene first buries someone and later
+    # shows them hurt but alive, the later turn is what stands.
+    _ENDS_TAGS = {
+        "dead": ["alive", "wounded", "unconscious"],
+        "alive": ["dead"],
+        "wounded": ["dead"],
+        "unconscious": ["dead"],
+        "destroyed": ["damaged"],
+    }
     _ENDS_RELATIONSHIPS = {"HOSTILE_TO": "ALLIED_WITH", "ALLIED_WITH": "HOSTILE_TO"}
     _SYMMETRIC = frozenset({"ALLIED_WITH", "HOSTILE_TO", "KNOWS"})
 

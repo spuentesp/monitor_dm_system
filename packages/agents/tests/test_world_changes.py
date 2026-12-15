@@ -110,6 +110,14 @@ def test_changes_are_read_from_text_around_the_array() -> None:
 
 
 @pytest.mark.asyncio
+async def test_someone_shown_hurt_after_a_death_is_no_longer_dead() -> None:
+    """A scene buried Lucía, then showed her crawling out wounded: she had both tags."""
+    world = World()
+    await _commit(world, {"summary": "Lucía is hurt", "state": {"entity": "tomás ferrán", "add_tags": ["wounded"]}})
+    assert "dead" in world.tags[0]["remove_tags"]
+
+
+@pytest.mark.asyncio
 async def test_a_death_ends_being_alive_and_is_a_fact_with_evidence() -> None:
     world = World()
     await _commit(world, {"summary": "Tomás dies", "state": {"entity": "tomás ferrán", "add_tags": ["dead"]}})
