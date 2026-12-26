@@ -55,6 +55,49 @@ class ContradictionModule(dspy.Module):  # type: ignore[misc]
         }
 
 
+class OffscreenMoveSignature(dspy.Signature):  # type: ignore[misc]
+    """Judge whether an off-screen move is impossible in the world as it stands now.
+
+    A move is impossible only when it needs something the world denies: someone
+    dead, captured or gone acting freely; a destroyed place used as if whole; a
+    thing used or given by someone who no longer has it; someone in two places
+    at once; or deciding what the player's character does, says or feels.
+
+    Everything else is possible. A plan, an intention, a rumour, a threat, a
+    preparation, a change of course, an escalation, or a move that continues,
+    adjusts or replaces an earlier move of the same side is possible. A detail
+    the facts do not mention is new information, not a contradiction. A move
+    that only reacts to someone's death, capture or loss is possible.
+    """
+
+    world_now = dspy.InputField(desc="How everyone and everything stands right now, and the established facts.")
+    move = dspy.InputField(desc="The off-screen move a faction or character makes next.")
+    impossible = dspy.OutputField(desc="Boolean: True only if the move needs something the world denies.")
+    reason = dspy.OutputField(desc="If impossible, the fact of the world it denies. Otherwise empty.")
+
+
+class OffscreenMoveModule(dspy.Module):  # type: ignore[misc]
+    """Gate for unreviewed off-screen moves (P-1, DL-14).
+
+    The general contradiction check read a refinement of an earlier plan as a
+    conflict and dropped moves the world needed to go on.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.judge = dspy.ChainOfThought(OffscreenMoveSignature)
+
+    def forward(self, world_now: str, move: str) -> dict[str, Any]:
+        from monitor_data.schemas.llm_config import ModelRole
+
+        from monitor_agents.dspy_runtime import dspy_context_for
+
+        with dspy_context_for("canonkeeper", ModelRole.HEAVY):
+            result = self.judge(world_now=world_now, move=move)
+        impossible = str(result.impossible).strip().lower() in ("true", "yes", "1")
+        return {"impossible": impossible, "reason": str(result.reason or "").strip()}
+
+
 class BatchContradictionSignature(dspy.Signature):  # type: ignore[misc]
     """Identify which candidate facts contradict the established canon context.
 

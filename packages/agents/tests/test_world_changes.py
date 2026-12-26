@@ -406,37 +406,105 @@ async def test_the_council_plans_with_the_world_as_it_stands(monkeypatch: pytest
         assert voice.call_args.kwargs["world_state"] == "Tomás (character; dead)"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("clash", "written"), [(True, 0), (False, 1)])
-async def test_an_offscreen_move_that_clashes_is_not_canon(
-    monkeypatch: pytest.MonkeyPatch, clash: bool, written: int
-) -> None:
-    from datetime import UTC, datetime
-
+def _simulation(monkeypatch: pytest.MonkeyPatch, verdicts: list[bool], ticks: list[list[dict[str, Any]]]) -> Any:
+    """A story agent whose council answers ``ticks`` and whose gate answers ``verdicts``."""
     from monitor_agents.story import agent as story_agent
 
-    move = {
-        "change_type": "mechanic",
-        "summary": "s",
-        "content": {"owner_name": "Lucía", "move_details": "Tomás testifies"},
-    }
-    keeper = MagicMock(create_fact=AsyncMock(), check_live_entry=AsyncMock(return_value={"has_contradiction": clash}))
-    monkeypatch.setattr(
-        story_agent, "get_agent_factory", lambda: MagicMock(create_canonkeeper=lambda: keeper)
+    keeper = MagicMock(
+        create_fact=AsyncMock(),
+        check_offscreen_move=AsyncMock(side_effect=[{"impossible": v, "reason": "Tomás is dead"} for v in verdicts]),
     )
+    monkeypatch.setattr(story_agent, "get_agent_factory", lambda: MagicMock(create_canonkeeper=lambda: keeper))
     # The real reader answers with dicts, and the same fact can come in both reads.
     read = AsyncMock(return_value=[{"id": "f1", "statement": "Tomás died"}])
     monkeypatch.setattr("monitor_agents.utils.db_readers.run_sync_read", read)
     monkeypatch.setattr("monitor_data.tools.neo4j_tools.entities.neo4j_tick_agendas", lambda _: [])
-    tick = AsyncMock(return_value=[move, {**move, "change_type": "create_fact"}])
+    tick = AsyncMock(side_effect=ticks)
     monkeypatch.setattr(SimulacrumAgent, "run_world_tick", tick)
-    state = MagicMock(
-        universe_id=uuid4(), in_game_time=datetime.now(UTC), last_scene_duration_minutes=5, world_ticks=0
-    )
-    await story_agent.StoryAgent().simulate_world_advance(state)
+    return story_agent, keeper, tick
+
+
+def _move(actor: str, details: str, change_type: str = "mechanic") -> dict[str, Any]:
+    return {"change_type": change_type, "summary": "s", "content": {"owner_name": actor, "move_details": details}}
+
+
+def _state() -> Any:
+    from datetime import UTC, datetime
+
+    return MagicMock(universe_id=uuid4(), in_game_time=datetime.now(UTC), last_scene_duration_minutes=5, world_ticks=0)
+
+
+@pytest.mark.asyncio
+async def test_an_offscreen_move_the_world_allows_is_written_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    move = _move("Lucía", "Lucía hides the ledger")
+    story_agent, keeper, tick = _simulation(monkeypatch, [False], [[move, {**move, "change_type": "create_fact"}]])
+    await story_agent.StoryAgent().simulate_world_advance(_state())
     assert tick.await_args.kwargs["recent_high_impact_events"] == [{"id": "f1", "statement": "Tomás died"}]
-    assert keeper.check_live_entry.await_args.args[1] == "Lucía: Tomás testifies"
-    assert keeper.create_fact.await_count == written
+    assert keeper.check_offscreen_move.await_args.args[1] == "Lucía: Lucía hides the ledger"
+    assert keeper.create_fact.await_count == 1
+    assert tick.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_when_the_world_denies_every_move_the_council_plans_once_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P-1: one bad plan used to leave the world standing still after a scene."""
+    denied, allowed = _move("Lucía", "Tomás testifies"), _move("Lucía", "Lucía buries Tomás")
+    story_agent, keeper, tick = _simulation(monkeypatch, [True, False], [[denied], [allowed]])
+    await story_agent.StoryAgent().simulate_world_advance(_state())
+    assert tick.await_count == 2
+    told = tick.await_args_list[1].kwargs["recent_high_impact_events"]
+    assert any("Rejected plan" in str(e.get("statement")) and "Tomás testifies" in str(e.get("statement")) for e in told)
+    [written] = keeper.create_fact.await_args_list
+    assert "Lucía buries Tomás" in written.args[0]["statement"]
+
+
+@pytest.mark.asyncio
+async def test_the_council_plans_again_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    story_agent, keeper, tick = _simulation(
+        monkeypatch, [True, True], [[_move("Lucía", "Tomás testifies")], [_move("Lucía", "Tomás flees")]]
+    )
+    await story_agent.StoryAgent().simulate_world_advance(_state())
+    assert tick.await_count == 2
+    keeper.create_fact.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_no_second_plan_when_one_move_was_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    story_agent, keeper, tick = _simulation(
+        monkeypatch, [True, False], [[_move("Lucía", "Tomás testifies"), _move("Gremio", "The guild raises dues")]]
+    )
+    await story_agent.StoryAgent().simulate_world_advance(_state())
+    assert tick.await_count == 1
+    assert keeper.create_fact.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_the_gate_judges_against_how_the_world_stands(monkeypatch: pytest.MonkeyPatch) -> None:
+    keeper = CanonKeeper()
+    monkeypatch.setattr(keeper, "_world_now_facts", AsyncMock(return_value=[{"statement": "Right now, Tomás is dead."}]))
+    monkeypatch.setattr(keeper, "_fetch_canon_facts", AsyncMock(return_value=[{"statement": "Lucía plans to flee"}]))
+    judge = MagicMock(return_value={"impossible": False, "reason": ""})
+    monkeypatch.setattr(
+        "monitor_agents.canonkeeper.verification.OffscreenMoveModule", lambda: MagicMock(forward=judge)
+    )
+    result = await keeper.check_offscreen_move(uuid4(), "Lucía: Lucía changes her mind and stays")
+    assert result["impossible"] is False
+    sent = judge.call_args.kwargs
+    assert "Tomás is dead" in sent["world_now"] and "Lucía plans to flee" in sent["world_now"]
+    assert sent["move"] == "Lucía: Lucía changes her mind and stays"
+
+
+@pytest.mark.asyncio
+async def test_a_move_that_cannot_be_judged_is_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    keeper = CanonKeeper()
+    monkeypatch.setattr(keeper, "_world_now_facts", AsyncMock(return_value=[{"statement": "Right now, Tomás is dead."}]))
+    monkeypatch.setattr(keeper, "_fetch_canon_facts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        "monitor_agents.canonkeeper.verification.OffscreenMoveModule",
+        lambda: MagicMock(forward=MagicMock(side_effect=RuntimeError("down"))),
+    )
+    result = await keeper.check_offscreen_move(uuid4(), "Tomás: Tomás testifies")
+    assert result["impossible"] is True
 
 
 @pytest.mark.asyncio
@@ -463,3 +531,79 @@ async def test_the_session_log_keeps_when_and_how_a_claim_happened(monkeypatch: 
     await agent.extract_session_log(universe_id=uuid4(), log_text="Tomás abrió su herrería esta mañana")
     system = ask.await_args.args[1][0]["content"]
     assert "never soften a claim" in system and "language of the log" in system
+
+
+class WorldWithFacts(World):
+    """A world whose facts can be read by entity and marked no longer current."""
+
+    def __init__(self, edges: list[tuple[str, str, str]] = ()) -> None:  # type: ignore[assignment]
+        super().__init__(edges)
+        self.stored: dict[str, dict[str, Any]] = {}
+
+    async def call(self, tool: str, args: dict[str, Any]) -> Any:
+        if tool == "neo4j_create_fact":
+            fact_id = str(uuid4())
+            self.facts.append(args["params"])
+            self.stored[fact_id] = {"id": fact_id, "status": "active", **args["params"]}
+            return {"id": fact_id}
+        if tool == "neo4j_list_facts":
+            filters = args["filters"]
+            return [
+                f
+                for f in self.stored.values()
+                if filters["entity_id"] in f.get("entity_ids", []) and f["status"] == filters["status"]
+            ]
+        if tool == "neo4j_update_fact":
+            self.stored[args["fact_id"]].update(args["params"])
+            return self.stored[args["fact_id"]]
+        return await super().call(tool, args)
+
+    def current(self) -> list[str]:
+        return [f["statement"] for f in self.stored.values() if f["status"] == "active"]
+
+
+async def _commit_to(world: World, item: dict[str, Any]) -> None:
+    keeper = CanonKeeper()
+    keeper.call_tool = world.call  # type: ignore[method-assign]
+    proposal = parse_world_change(item)
+    assert proposal is not None
+    proposal["content"]["evidence_refs"] = ["turn:1"]
+    await keeper._commit_world_change(
+        MagicMock(), str(uuid4()), {**proposal, "universe_id": str(uuid4())}, None, MagicMock(spec=CanonKeeperVerdict)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_fact_about_an_alliance_that_ended_is_no_longer_current() -> None:
+    """DL-14: 'they are allies' stayed in every context after the alliance broke."""
+    world = WorldWithFacts()
+    allied = {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"}
+    await _commit_to(world, allied)
+    assert world.current() == ["Vera and the guild are allies"]
+
+    # Read the other way round: a symmetric relationship is the same one.
+    broken = {**_link("Gremio", "ALLIED_WITH", "Vera", ended=True), "summary": "The guild breaks with Vera"}
+    await _commit_to(world, broken)
+
+    assert world.current() == ["The guild breaks with Vera"]
+    old = next(f for f in world.stored.values() if f["statement"] == "Vera and the guild are allies")
+    assert old["status"] == "superseded"  # kept as history, not deleted
+    assert old["properties"]["ended_by"]
+
+
+@pytest.mark.asyncio
+async def test_a_thing_given_away_is_no_longer_said_to_be_owned_by_the_giver() -> None:
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Tomás Ferrán", "OWNS", "Medallón"), "summary": "Tomás owns the medallion"})
+    await _commit_to(world, {**_link("Vera", "OWNS", "Medallón"), "summary": "Tomás gives Vera the medallion"})
+    assert world.current() == ["Tomás gives Vera the medallion"]
+
+
+@pytest.mark.asyncio
+async def test_facts_about_other_relationships_stay_current() -> None:
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"})
+    await _commit_to(world, {**_link("Vera", "KNOWS", "Tomás Ferrán"), "summary": "Vera knows Tomás"})
+    await _commit_to(world, {**_link("Vera", "KNOWS", "Tomás Ferrán", ended=True), "summary": "Vera forgets Tomás"})
+    assert "Vera and the guild are allies" in world.current()
+    assert "Vera knows Tomás" not in world.current()

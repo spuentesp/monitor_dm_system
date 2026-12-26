@@ -10,9 +10,10 @@ import pytest
 from monitor_agents.canonkeeper.agent import CanonKeeper
 from monitor_agents.plot_hooks import PlotHookAgent
 
-UNIVERSE = str(uuid4())
-OLD, NEW = str(uuid4()), str(uuid4())
-KING = str(uuid4())
+# Fixed ids: parametrize ids must be the same on every xdist worker.
+UNIVERSE = "00000000-0000-4000-8000-000000000001"
+OLD, NEW = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"
+KING = "00000000-0000-4000-8000-00000000000c"
 
 
 class Graph:

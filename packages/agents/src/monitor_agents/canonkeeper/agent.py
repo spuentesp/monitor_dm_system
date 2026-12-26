@@ -566,6 +566,31 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         # with "it could have happened before".
         return await self.verify_fact(entry, [*context_lines, _JUST_NOW])
 
+    async def check_offscreen_move(self, universe_id: UUID, move: str) -> dict[str, Any]:
+        """Whether an unreviewed off-screen move is impossible now (P-1, DL-14).
+
+        Only what the world denies drops a move; plans and changes of course
+        pass. Nobody reviews these moves, so one that cannot be judged is
+        dropped too: losing a move costs less than a false canon.
+
+        Returns:
+            Dict with 'impossible' (bool) and 'reason' (str).
+        """
+        from monitor_agents.canonkeeper.verification import OffscreenMoveModule
+
+        move = (move or "").strip()
+        if not move:
+            return {"impossible": True, "reason": "The move says nothing."}
+        facts = [*await self._world_now_facts(universe_id), *await self._fetch_canon_facts(universe_id)]
+        world_now = "\n".join(f"- {f.get('statement')}" for f in facts if f.get("statement"))
+        if not world_now:
+            return {"impossible": False, "reason": ""}
+        try:
+            return await asyncio.to_thread(OffscreenMoveModule().forward, world_now=world_now, move=move)
+        except Exception as exc:  # noqa: BLE001  # reason: an unjudged move is dropped, not written (in check_offscreen_move)
+            logger.warning("Off-screen move could not be judged: %s", exc)
+            return {"impossible": True, "reason": f"It could not be checked: {exc}"}
+
     # ------------------------------------------------------------------
     # Primary entry points
     # ------------------------------------------------------------------
@@ -3012,14 +3037,20 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
 
         rel = content.get("relationship") or {}
         from_id, to_id = find(rel.get("from")), find(rel.get("to"))
+        ended_edges: list[str] = []
+        holds: str | None = None
         if from_id and to_id and from_id != to_id:
-            await self._apply_relationship_change(
+            ended_edges = await self._apply_relationship_change(
                 from_id, str(rel["type"]), to_id, ended=bool(rel.get("ended")), evidence=content.get("evidence_refs")
             )
+            if not rel.get("ended"):
+                holds = self._edge_key(from_id, str(rel["type"]), to_id)
         elif to_id and not from_id and rel.get("type") == "OWNS" and not rel.get("ended"):
             # Taken by someone the world does not know: at least it is no longer
             # with whoever had it.
-            await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
+            ended_edges = await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
+        # What said an ended relationship held is history now, not how things stand.
+        await self._supersede_facts_of(ended_edges, proposal_id)
 
         fact = await self.call_tool(
             "neo4j_create_fact",
@@ -3037,6 +3068,8 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "properties": {
                         "evidence_refs": content.get("evidence_refs") or [],
                         "proposal_id": proposal_id,
+                        # The relationship this fact says holds: when it ends, so does the fact.
+                        **({"holds_relationship": holds} if holds else {}),
                     },
                 }
             },
@@ -3164,12 +3197,40 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         status = self._parse_tool_result(raw).get("status")
         return status is not None and status != ProposalStatus.PENDING.value
 
+    def _edge_key(self, from_id: str, rel_type: str, to_id: str) -> str:
+        """One relationship, the same whichever way a symmetric one is read."""
+        ends = sorted((from_id, to_id)) if rel_type in self._SYMMETRIC else [from_id, to_id]
+        return f"{ends[0]}|{rel_type}|{ends[1]}"
+
+    async def _supersede_facts_of(self, edge_keys: list[str], proposal_id: str) -> None:
+        """Mark the facts that said these relationships held as no longer current (DL-14).
+
+        They stay in the graph as history; the default reads skip them.
+        """
+        for key in dict.fromkeys(edge_keys):
+            entity_id = key.split("|", 1)[0]
+            raw = await self.call_tool(
+                "neo4j_list_facts", {"filters": {"entity_id": entity_id, "status": "active", "limit": 100}}
+            )
+            facts = raw if isinstance(raw, list) else self._parse_tool_result(raw).get("facts") or []
+            for fact in facts:
+                props = dict(fact.get("properties") or {})
+                if props.get("holds_relationship") != key:
+                    continue
+                props["ended_by"] = proposal_id
+                result = await self.call_tool(
+                    "neo4j_update_fact",
+                    {"fact_id": str(fact["id"]), "params": {"status": "superseded", "properties": props}},
+                )
+                self._check_tool_error(result, "neo4j_update_fact")
+
     async def _apply_relationship_change(
         self, from_id: str | None, rel_type: str, to_id: str, *, ended: bool, evidence: Any
-    ) -> None:
+    ) -> list[str]:
         """Make one relationship true, or end it, with whatever it contradicts.
 
         ``from_id`` is ``None`` when the new owner is not in the world.
+        Returns the relationships it ended, as ``_edge_key`` keys.
         """
         edges: list[dict[str, Any]] = []
         if from_id:
@@ -3181,14 +3242,14 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
 
         pair = (from_id, to_id)
         already = False
-        over: dict[str, None] = {}
+        over: dict[str, str] = {}
         for edge in edges:
             kind = edge.get("rel_type")
             ends = (str(edge.get("from_entity_id")), str(edge.get("to_entity_id")))
             same_pair = ends == pair or (kind in self._SYMMETRIC and ends == pair[::-1])
             if kind == rel_type and same_pair:
                 if ended:
-                    over[str(edge["relationship_id"])] = None
+                    over[str(edge["relationship_id"])] = self._edge_key(ends[0], str(kind), ends[1])
                 else:
                     already = True
             elif ended:
@@ -3200,13 +3261,13 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     or (EXCLUSIVE_END.get(rel_type) == "from" and ends[0] == from_id)
                 )
             ):
-                over[str(edge["relationship_id"])] = None
+                over[str(edge["relationship_id"])] = self._edge_key(ends[0], str(kind), ends[1])
 
         for relationship_id in over:
             result = await self.call_tool("neo4j_delete_relationship", {"relationship_id": relationship_id})
             self._check_tool_error(result, "neo4j_delete_relationship")
         if ended or already or not from_id:
-            return
+            return list(over.values())
         result = await self.call_tool(
             "neo4j_create_relationship",
             {
@@ -3220,6 +3281,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             },
         )
         self._check_tool_error(result, "neo4j_create_relationship")
+        return list(over.values())
 
     # ------------------------------------------------------------------
     # Commit helpers — extract reusable patterns from _commit_to_neo4j
