@@ -26,3 +26,9 @@ def test_player_facing_outputs_carry_the_language_rule(signature: type, field: s
 def test_the_rule_names_the_players_language_and_keeps_names() -> None:
     assert "language the player writes in" in LANGUAGE_RULE
     assert "names" in LANGUAGE_RULE
+
+
+def test_an_opening_written_before_the_player_speaks_follows_the_world() -> None:
+    """An opening came out in English for a Spanish world: no player text yet to follow."""
+    assert "before the player has written" in LANGUAGE_RULE
+    assert "story premise" in LANGUAGE_RULE

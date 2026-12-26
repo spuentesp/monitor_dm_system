@@ -11,7 +11,8 @@ words afterwards (de-heuristic principle).
 from __future__ import annotations
 
 LANGUAGE_RULE = (
-    "Write every word in the language the player writes in. Never mix in a word, "
+    "Write every word in the language the player writes in; before the player has written, "
+    "in the language of the story premise and the world's own texts. Never mix in a word, "
     "phrase or script of another language; names of people and places stay as they are."
 )
 

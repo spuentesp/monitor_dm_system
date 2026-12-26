@@ -145,12 +145,12 @@ def _book_pdf(port: str) -> bytes:
     return data
 
 
-PLANTED = {
+PLANTED: dict[str, str | tuple[str, ...]] = {
     "El Faro Negro": "location",
     "La Posada del Ancla Rota": "location",
     "Odila Marn": "character",
     "Bruno Salvat": "character",
-    "La Hermandad del Faro": "faction",
+    "La Hermandad del Faro": ("faction", "organization"),  # a guard is either, in the ontology
     "La Daga de Sal": "object",
 }
 PLAY = [
@@ -246,7 +246,11 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
     run.check("the accepted proposals are committed", accepted and not committed.get("errors"), (accepted, committed))
     entities = run.entities()
     found = {_norm(name): [e["entity_type"] for e in rows] for name, rows in entities.items()}
-    wrong = {name: found.get(_norm(name)) for name, kind in PLANTED.items() if kind not in (found.get(_norm(name)) or [])}
+    wrong = {
+        name: found.get(_norm(name))
+        for name, kind in PLANTED.items()
+        if not set((kind,) if isinstance(kind, str) else kind) & set(found.get(_norm(name)) or [])
+    }
     run.check("the world has the setting's people, places and things, of the right kind", not wrong, wrong)
     facts = [r["s"] for r in run.rows("MATCH (f:Fact {universe_id: $u}) RETURN f.statement AS s")]
     axioms = [r["s"] for r in run.rows("MATCH (a:Axiom {universe_id: $u}) RETURN a.statement AS s")]
