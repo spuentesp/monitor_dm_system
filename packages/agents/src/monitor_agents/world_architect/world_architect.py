@@ -22,6 +22,8 @@ from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.canonkeeper.world_changes import RELATIONSHIPS_DESC, STATE_TAGS_DESC
 from monitor_agents.dspy_runtime import dspy_context_for
+from monitor_agents.utils.language_rule import LANGUAGE_RULE
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
 
 # =============================================================================
 # SIGNATURES
@@ -85,13 +87,15 @@ class WorldArchitectSignature(dspy.Signature):  # type: ignore[misc]
         desc="JSON list of the most important unanswered world-building questions to steer follow-up prompts."
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
+
     response: str = dspy.OutputField(
         desc=(
             "Conversational response to the user. 2-4 paragraphs. "
             "Acknowledge what they described, confirm what will be created, "
             "then ask 1-3 follow-up questions to deepen the world. "
             "If creating a new world, ask for URLs/documents to ingest as lore. "
-            "Use markdown formatting for emphasis."
+            f"Use markdown formatting for emphasis. {LANGUAGE_RULE}"
         )
     )
     extracted_proposals: str = dspy.OutputField(
@@ -194,6 +198,7 @@ class WorldArchitectModule(dspy.Module):  # type: ignore[misc]
         world_profile_context: str = "",
         coverage_summary: str = "",
         known_open_questions: str = "[]",
+        language: str = "",
     ) -> dspy.Prediction:
         with dspy_context_for("world_architect", ModelRole.STANDARD):
             return self.respond(
@@ -203,6 +208,7 @@ class WorldArchitectModule(dspy.Module):  # type: ignore[misc]
                 world_profile_context=world_profile_context,
                 coverage_summary=coverage_summary,
                 known_open_questions=known_open_questions,
+                language=language or UNKNOWN,
             )
 
 

@@ -27,6 +27,7 @@ from monitor_agents.simulacrum.simulacrum import (
 )
 from monitor_agents.story.story import StoryLedgerModule, StoryLedgerSignature
 from monitor_agents.utils import world_language as wl
+from monitor_agents.world_architect.world_architect import WorldArchitectModule, WorldArchitectSignature
 
 
 @pytest.mark.parametrize(
@@ -39,6 +40,7 @@ from monitor_agents.utils import world_language as wl
         RealistSimulacrumSignature,
         CouncilReconcilerSignature,
         StoryLedgerSignature,
+        WorldArchitectSignature,
     ],
 )
 def test_every_writer_is_given_the_language(signature: type) -> None:
@@ -198,3 +200,19 @@ def test_the_ledger_is_asked_to_name_a_death_plainly() -> None:
     """A ledger said "the blacksmith's body" and the GM's lookup did not tell who died (P-8)."""
     desc = StoryLedgerSignature.output_fields["summary"].json_schema_extra["desc"]
     assert "say plainly who died" in desc
+
+
+def test_the_world_architect_passes_the_language_on() -> None:
+    """A Chinese word turned up in the world architect's reply to a Spanish world (P-8)."""
+    got: list[str] = []
+
+    def capture(**kwargs: Any) -> Any:
+        got.append(kwargs["language"])
+        return dspy.Prediction(response="r", extracted_proposals="[]")
+
+    with patch("monitor_agents.world_architect.world_architect.dspy_context_for"):
+        architect = WorldArchitectModule()
+        architect.respond = capture
+        architect.forward(user_message="Crea un valle", conversation_history="", world_state_summary="{}", language="Spanish")
+        architect.forward(user_message="Crea un valle", conversation_history="", world_state_summary="{}")
+    assert got == ["Spanish", wl.UNKNOWN]
