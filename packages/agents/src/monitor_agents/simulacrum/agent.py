@@ -153,8 +153,10 @@ class SimulacrumAgent(BaseAgent):
                             }
                         )
 
-                    # Also create a fact if the move has narrative impact
-                    if final_res.change_type == "create_fact":
+                    # The decided move is what the world did: it is kept
+                    # whatever kind the reconciler gave it. Only an explicit
+                    # "none" (the faction waits) leaves no trace (P-1).
+                    if str(final_res.change_type or "").strip().lower() not in {"", "none"}:
                         all_proposals.append(
                             {
                                 "change_type": "create_fact",

@@ -68,7 +68,9 @@ class StoryLedgerSignature(dspy.Signature):  # type: ignore[misc]
 
     summary: str = dspy.OutputField(
         desc="A 150-300 word summary of the scene: what the characters did, what it changed, "
-        f"and what it set up. Plain prose, no headings. {WORLD_LANGUAGE_RULE}"
+        "and what it set up. Plain prose, no headings. The GM reads it to prepare the next session: "
+        "say plainly who died, was hurt, captured or lost something, naming them, as a record "
+        f"would, not by hints. {WORLD_LANGUAGE_RULE}"
     )
     state_changes: str = dspy.OutputField(
         desc='JSON list of objects with "who", "what" and "where" keys. One per meaningful change.'

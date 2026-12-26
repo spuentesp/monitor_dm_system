@@ -192,3 +192,9 @@ def test_the_opportunist_and_the_realist_propose_side_by_side() -> None:
     assert peak[0] == 2
     assert languages == ["Spanish"] * 3
     assert moves
+
+
+def test_the_ledger_is_asked_to_name_a_death_plainly() -> None:
+    """A ledger said "the blacksmith's body" and the GM's lookup did not tell who died (P-8)."""
+    desc = StoryLedgerSignature.output_fields["summary"].json_schema_extra["desc"]
+    assert "say plainly who died" in desc
