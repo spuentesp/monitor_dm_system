@@ -51,3 +51,9 @@ def test_what_the_world_records_is_asked_for_in_the_worlds_language(module: str,
 
     sig = getattr(importlib.import_module(module), signature)
     assert WORLD_LANGUAGE_RULE in sig.output_fields[field].json_schema_extra["desc"]
+
+
+def test_the_scene_recap_is_asked_for_in_the_players_language() -> None:
+    from monitor_agents.narrator.scene_recap import SceneRecapSignature
+
+    assert LANGUAGE_RULE in SceneRecapSignature.output_fields["recap"].json_schema_extra["desc"]

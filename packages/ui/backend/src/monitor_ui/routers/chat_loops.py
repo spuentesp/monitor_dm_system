@@ -1099,29 +1099,13 @@ async def _generate_scene_summary(session_id: str, messages: dict[str, list[dict
 
     if _AGENTS_AVAILABLE:
         try:
-            from monitor_agents.narrator.agent import Narrator
+            from monitor_agents.narrator.scene_recap import SceneRecapModule
 
-            narrator = Narrator()
-            summary_prompt = (
-                "Summarize the following scene in 2-3 concise sentences. "
-                "Focus on the key narrative outcome and emotional peak. "
-                "Write in the third-person past tense. "
-                "Do not mention game mechanics.\n\n"
-                f"{history_text}"
-            )
-
-            # generate_opening is the safest public method to get just text
-            summary = await narrator.generate_opening(
-                user_input=None,
-                context={"entities": [], "memories": [], "turns": []},
-                session_tone="summary",
-                gm_profile={"prompt_override": summary_prompt},
-            )
-            return summary.strip()
+            return await asyncio.to_thread(SceneRecapModule().forward, turns=history_text)
         except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _generate_scene_summary)
             logger.warning("Failed to generate scene summary: %s", exc)
 
-    return "The scene concludes."
+    return ""
 
 
 # ---------------------------------------------------------------------------
