@@ -551,7 +551,11 @@ class WorldWithFacts(World):
             self.stored[fact_id] = {"id": fact_id, "status": "active", **args["params"]}
             return {"id": fact_id}
         if tool == "neo4j_list_facts":
+            from monitor_data.schemas.facts import FactFilter
+
             filters = args["filters"]
+            # The real tool refuses what its filter refuses (a page over 100 did, live).
+            FactFilter.model_validate({**filters, "entity_id": str(uuid4())})
             found = [
                 f
                 for f in self.stored.values()

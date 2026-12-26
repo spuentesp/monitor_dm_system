@@ -3234,14 +3234,14 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         while True:
             raw = await self.call_tool(
                 "neo4j_list_facts",
-                {"filters": {"entity_id": entity_id, "status": "active", "limit": 500, "offset": len(found)}},
+                {"filters": {"entity_id": entity_id, "status": "active", "limit": 100, "offset": len(found)}},
             )
             if isinstance(raw, str):
                 with suppress(json.JSONDecodeError):
                     raw = json.loads(raw)
             page = raw if isinstance(raw, list) else (raw.get("facts") if isinstance(raw, dict) else None) or []
             found += page
-            if len(page) < 500:
+            if len(page) < 100:  # the tool reads at most 100 a page
                 return found
 
     async def _supersede_facts_of(
