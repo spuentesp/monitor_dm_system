@@ -76,6 +76,7 @@ from monitor_data.schemas.llm_config import ModelRole
 from monitor_data.tools.mongodb_tools import (
     mongodb_apply_knowledge_pack,
     mongodb_create_knowledge_pack,
+    mongodb_document_owner,
     mongodb_update_ingestion_job,
     mongodb_update_knowledge_pack,
 )
@@ -812,6 +813,10 @@ class Analyzer(BaseAgent):
                 system_name=None,  # set later if game system detected
                 source_document_ids=source_document_ids,
                 ingestion_job_id=job_id,
+                # The uploader owns the pack: unowned, it was hidden from their pack list (I-1).
+                owner_id=next(
+                    (o for o in (mongodb_document_owner(d) for d in source_document_ids or []) if o), None
+                ),
             )
         )
         # `KnowledgePackResponse` exposes the primary key as the `id` attribute

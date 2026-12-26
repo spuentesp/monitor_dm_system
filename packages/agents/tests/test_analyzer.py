@@ -39,6 +39,7 @@ def _patch_common_analyzer_dependencies(monkeypatch, analyzer):
         "monitor_agents.analyzer._core.mongodb_create_knowledge_pack",
         _fake_create_pack,
     )
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_document_owner", lambda _doc: None)
     monkeypatch.setattr(
         "monitor_agents.analyzer._core.mongodb_update_knowledge_pack",
         lambda *_args, **_kwargs: None,
@@ -252,6 +253,34 @@ def test_batched_extraction_module_raises_max_tokens_for_large_outputs(monkeypat
         "role": module._role,
         "max_tokens": 16384,
     }
+
+
+@pytest.mark.asyncio
+async def test_the_uploader_owns_the_pack_made_from_their_document(monkeypatch):
+    """I-1: an unowned pack was hidden from its uploader's pack list."""
+    analyzer = Analyzer()
+    _patch_common_analyzer_dependencies(monkeypatch, analyzer)
+    unknown, uploaded = uuid4(), uuid4()
+    owners = {str(uploaded): "owner-1"}
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_document_owner", lambda doc: owners.get(str(doc)))
+    created = []
+
+    def _create(params):
+        created.append(params)
+        raise RuntimeError("stop after the pack is made")
+
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_create_knowledge_pack", _create)
+    with pytest.raises(RuntimeError, match="stop after"):
+        await analyzer.analyze_source(
+            job_id=uuid4(),
+            source_name="Puerto",
+            source_document_ids=[unknown, uploaded],
+            pack_name="Puerto",
+            pack_type=KnowledgePackType.SETTING_SUPPLEMENT,
+            analysis_layers=["entities"],
+            auto_apply=False,
+        )
+    assert created[0].owner_id == "owner-1"
 
 
 @pytest.mark.asyncio

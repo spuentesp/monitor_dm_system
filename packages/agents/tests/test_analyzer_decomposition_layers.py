@@ -42,6 +42,7 @@ async def _run_full_analysis(monkeypatch, *, layers: list[str]) -> dict:
         return SimpleNamespace(id=pid, pack_id=pid)
 
     monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_create_knowledge_pack", _create_pack)
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_document_owner", lambda _doc: None)
     monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_update_knowledge_pack", lambda *_a, **_k: None)
     monkeypatch.setattr(analyzer, "_update_job", lambda *_a, **_k: None)
     monkeypatch.setattr(analyzer, "_retrieve_sections_by_category", AsyncMock(return_value=[_section()]))
