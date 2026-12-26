@@ -266,7 +266,7 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
     lore = "\n".join(facts + axioms)
     knows_coin, why = judge("¿Dice el texto que la moneda es la escama de cobre?", lore) if lore else (False, "no facts")
     run.check("the world knows its currency", knows_coin, why)
-    knows_law, why = judge("¿Dice el texto que encender fuego tras el toque de campana está prohibido?", lore) if lore else (False, "")
+    knows_law, why = judge("¿Dice el texto que encender fuego (al aire libre) tras el toque de campana está prohibido?", lore) if lore else (False, "")
     run.check("the world knows its curfew law", knows_law, why)
     run.check("nobody was duplicated", not run.duplicates(), run.duplicates())
     levels = [r["c"] for r in run.rows("MATCH (a:Axiom {universe_id: $u}) RETURN a.canon_level AS c")]
