@@ -46,6 +46,8 @@ from typing import Any
 from uuid import UUID
 
 import dspy
+
+from monitor_agents.utils.language_rule import LANGUAGE_RULE
 import structlog
 
 from monitor_agents.base import BaseAgent
@@ -198,10 +200,14 @@ class _GMReActSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
     pushback_prompt: str = dspy.OutputField(
-        desc="If pushing back or clarifying, the message shown to the player. Empty string otherwise."
+        desc=(
+            "If pushing back or clarifying, the message shown to the player. Empty string otherwise. "
+            f"{LANGUAGE_RULE}"
+        )
     )
     narrative_draft: str = dspy.OutputField(
         desc=(
+            f"{LANGUAGE_RULE} "
             "First draft of the GM's narrative for this turn. The Narrator "
             "downstream will refine this for voice / pacing. Keep it short "
             "(2-4 paragraphs) and reactive to the player's specific action. "
@@ -246,6 +252,7 @@ class _GMSignatureExtract(dspy.Signature):  # type: ignore[misc]
     pushback_prompt: str = dspy.OutputField(desc="Final pushback_prompt.")
     narrative_draft: str = dspy.OutputField(
         desc=(
+            f"{LANGUAGE_RULE} "
             "Final narrative_draft. Preserve markup from the trajectory: "
             "*single asterisks* for actions, plain text for dialogue/prose, "
             "((double parentheses)) for OOC asides."
