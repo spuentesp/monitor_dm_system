@@ -11,6 +11,8 @@ Determines next scene types and plot hooks based on arc state.
 from __future__ import annotations
 
 import dspy
+
+from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -64,7 +66,7 @@ class StoryLedgerSignature(dspy.Signature):  # type: ignore[misc]
 
     summary: str = dspy.OutputField(
         desc="A 150-300 word summary of the scene: what the characters did, what it changed, "
-        "and what it set up. Plain prose, no headings."
+        f"and what it set up. Plain prose, no headings. {WORLD_LANGUAGE_RULE}"
     )
     state_changes: str = dspy.OutputField(
         desc='JSON list of objects with "who", "what" and "where" keys. One per meaningful change.'

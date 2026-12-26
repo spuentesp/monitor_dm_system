@@ -7,6 +7,8 @@ agents who resolve off-screen faction agency and world ripples.
 
 import dspy
 
+from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
+
 
 class OpportunistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
     """
@@ -84,10 +86,10 @@ class CouncilReconcilerSignature(dspy.Signature):  # type: ignore[misc]
     realist_move: str = dspy.InputField()
     world_tone: str = dspy.InputField(desc="The current session tone (e.g., Grim, Heroic).")
 
-    final_decision: str = dspy.OutputField(desc="The final synthesized move, in the language of the names and places in world_state.")
+    final_decision: str = dspy.OutputField(desc=f"The final synthesized move. {WORLD_LANGUAGE_RULE}")
     change_type: str = dspy.OutputField(desc="entity_update, create_fact, or clock_advance")
     clock_tick: int = dspy.OutputField(desc="Amount to advance/retreat the clock (-2 to +2). Usually 0 or 1.")
     summary: str = dspy.OutputField(desc=(
             "What happened, in one or two sentences, as people of the world would tell it: no clocks, segments or "
-            "agendas. Use the language of the names and places in world_state."
+            f"agendas. {WORLD_LANGUAGE_RULE}"
         ))

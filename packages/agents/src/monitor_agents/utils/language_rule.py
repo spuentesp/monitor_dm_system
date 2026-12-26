@@ -16,4 +16,11 @@ LANGUAGE_RULE = (
     "phrase or script of another language; names of people and places stay as they are."
 )
 
-__all__ = ["LANGUAGE_RULE"]
+# For what the world itself records (off-screen moves, play facts, the ledger):
+# no player line to follow, so the scene's and the world's language.
+WORLD_LANGUAGE_RULE = (
+    "Write it in the language the scene and the world's own texts are written in. Never mix in a "
+    "word, phrase or script of another language; names of people and places stay as they are."
+)
+
+__all__ = ["LANGUAGE_RULE", "WORLD_LANGUAGE_RULE"]
