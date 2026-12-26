@@ -14,6 +14,7 @@ Supports optional query-param filters to scope the graph:
 Falls back with an empty graph if Neo4j is unreachable.
 """
 
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -53,6 +54,37 @@ _ENTITY_KIND: dict[str, str] = {
 
 
 # ─── Layout helpers ───────────────────────────────────────────
+
+
+_PAGE = 1000
+
+
+def _relationships(found: list[Any]) -> SimpleNamespace:
+    """The shape the routes read: ``.relationships``."""
+    return SimpleNamespace(relationships=found)
+
+
+def _world_relationships(universe_id: Any) -> list[Any]:
+    """Every relationship inside one world, page by page (DL-14, M-8).
+
+    One page of 1000 cut an ingested book's graph short.
+    """
+    found: list[Any] = []
+    while True:
+        page = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=_PAGE, offset=len(found)))
+        found.extend(page.relationships)
+        if len(page.relationships) < _PAGE:
+            return found
+
+
+def _world_entities(universe_id: Any) -> list[Any]:
+    """Every entity of one world, page by page."""
+    found: list[Any] = []
+    while True:
+        page = neo4j_list_entities(EntityFilter(universe_id=universe_id, limit=_PAGE, offset=len(found)))
+        found.extend(page.entities)
+        if len(page.entities) < _PAGE:
+            return found
 
 
 def _tier_layout(
@@ -140,25 +172,22 @@ async def get_world_graph(
         # ── Load entities (scoped to visible universes) ─────────
         # Always per-universe so the ownership scope above holds even when
         # no explicit filter was given.
-        entities_r = neo4j_list_entities(EntityFilter(limit=1))
-        entities_r.entities = []
-        for u in universes:
-            if universe_id and str(u.id) != str(universe_id):
-                continue
-            extra = neo4j_list_entities(EntityFilter(universe_id=u.id, limit=500))
-            entities_r.entities.extend(extra.entities)
+        visible = [
+            e for u in universes if not (universe_id and str(u.id) != str(universe_id)) for e in _world_entities(u.id)
+        ]
+        entities_r = SimpleNamespace(entities=visible)
 
         visible_entity_ids = {str(e.id) for e in entities_r.entities}
         # Each visible world is read on its own, scoped in the query, so a
         # large foreign world cannot push this one's relationships off the page.
-        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1))
-        rels_r.relationships = []
-        for u in universes:
-            if universe_id and str(u.id) != str(universe_id):
-                continue
-            rels_r.relationships.extend(
-                neo4j_list_relationships(RelationshipFilter(universe_id=u.id, limit=1000)).relationships
-            )
+        rels_r = _relationships(
+            [
+                rel
+                for u in universes
+                if not (universe_id and str(u.id) != str(universe_id))
+                for rel in _world_relationships(u.id)
+            ]
+        )
         # Relationships are kept only between visible (owned) entities.
         rels_r.relationships = [
             r
@@ -391,7 +420,7 @@ async def get_universe_graph(
         entities_r = neo4j_list_entities(entity_filter)
 
         # ── Load relationships (scoped to universe in the query) ──
-        rels_r = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=1000))
+        rels_r = _relationships(_world_relationships(universe_id))
 
         # ── Apply filters ──────────────────────────────────────
         filtered_entities = entities_r.entities
@@ -524,7 +553,7 @@ async def get_entity_ego_graph(
             }
 
         # Scoped in the query: only edges between this universe's entities.
-        rels_r = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=1000))
+        rels_r = _relationships(_world_relationships(universe_id))
 
     except HTTPException:
         raise

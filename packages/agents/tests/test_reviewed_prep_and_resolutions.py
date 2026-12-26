@@ -131,9 +131,30 @@ async def test_a_retcon_without_both_facts_is_refused() -> None:
 async def test_a_fact_of_another_world_is_never_retconned() -> None:
     graph = Graph()
     graph.facts[NEW]["universe_id"] = str(uuid4())
-    with pytest.raises(ValueError, match="no longer in this world"):
+    with pytest.raises(ValueError, match="another world"):
         await _keeper(graph).commit_contradiction_resolution(_resolution("retcon_older"), UNIVERSE)  # type: ignore[arg-type]
     assert graph.updates == [] and graph.created == []
+
+
+async def test_an_explanation_stands_when_a_fact_is_gone_but_a_retcon_does_not() -> None:
+    graph = Graph()
+    del graph.facts[NEW]
+    await _keeper(graph).commit_contradiction_resolution(_resolution("explanation_fact"), UNIVERSE)  # type: ignore[arg-type]
+    assert len(graph.created) == 1
+    with pytest.raises(ValueError, match="no longer in this world"):
+        await _keeper(graph).commit_contradiction_resolution(_resolution("retcon_older"), UNIVERSE)  # type: ignore[arg-type]
+
+
+def test_timeline_conflicts_name_events_not_facts() -> None:
+    """Event ids sent as fact ids made every resolution of a timeline conflict fail."""
+    events = [
+        {"id": "e1", "title": "Coronation", "start_time": "2026-05-01T00:00:00", "end_time": "2026-04-01T00:00:00"},
+    ]
+    found = PlotHookAgent()._timeline_contradictions(events, scope="universe")
+    assert found
+    for contradiction in found:
+        assert (contradiction.fact_a_id, contradiction.fact_b_id) == (None, None)
+        assert contradiction.event_a_id == "e1"
 
 
 def _prep(name: str) -> dict[str, Any]:

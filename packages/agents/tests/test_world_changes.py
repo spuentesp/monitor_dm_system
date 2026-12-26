@@ -483,6 +483,7 @@ async def test_the_gate_judges_against_how_the_world_stands(monkeypatch: pytest.
     keeper = CanonKeeper()
     monkeypatch.setattr(keeper, "_world_now_facts", AsyncMock(return_value=[{"statement": "Right now, Tomás is dead."}]))
     monkeypatch.setattr(keeper, "_fetch_canon_facts", AsyncMock(return_value=[{"statement": "Lucía plans to flee"}]))
+    monkeypatch.setattr(keeper, "_fetch_canon_axioms", AsyncMock(return_value=[{"statement": "The dead never return"}]))
     judge = MagicMock(return_value={"impossible": False, "reason": ""})
     monkeypatch.setattr(
         "monitor_agents.canonkeeper.verification.OffscreenMoveModule", lambda: MagicMock(forward=judge)
@@ -491,6 +492,7 @@ async def test_the_gate_judges_against_how_the_world_stands(monkeypatch: pytest.
     assert result["impossible"] is False
     sent = judge.call_args.kwargs
     assert "Tomás is dead" in sent["world_now"] and "Lucía plans to flee" in sent["world_now"]
+    assert "Law of this world: The dead never return" in sent["world_now"]
     assert sent["move"] == "Lucía: Lucía changes her mind and stays"
 
 
@@ -499,6 +501,7 @@ async def test_a_move_that_cannot_be_judged_is_not_written(monkeypatch: pytest.M
     keeper = CanonKeeper()
     monkeypatch.setattr(keeper, "_world_now_facts", AsyncMock(return_value=[{"statement": "Right now, Tomás is dead."}]))
     monkeypatch.setattr(keeper, "_fetch_canon_facts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(keeper, "_fetch_canon_axioms", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         "monitor_agents.canonkeeper.verification.OffscreenMoveModule",
         lambda: MagicMock(forward=MagicMock(side_effect=RuntimeError("down"))),
@@ -539,6 +542,7 @@ class WorldWithFacts(World):
     def __init__(self, edges: list[tuple[str, str, str]] = ()) -> None:  # type: ignore[assignment]
         super().__init__(edges)
         self.stored: dict[str, dict[str, Any]] = {}
+        self.as_text = False
 
     async def call(self, tool: str, args: dict[str, Any]) -> Any:
         if tool == "neo4j_create_fact":
@@ -548,11 +552,13 @@ class WorldWithFacts(World):
             return {"id": fact_id}
         if tool == "neo4j_list_facts":
             filters = args["filters"]
-            return [
+            found = [
                 f
                 for f in self.stored.values()
                 if filters["entity_id"] in f.get("entity_ids", []) and f["status"] == filters["status"]
             ]
+            # The MCP layer may hand the list over as JSON text.
+            return json.dumps(found) if self.as_text else found
         if tool == "neo4j_update_fact":
             self.stored[args["fact_id"]].update(args["params"])
             return self.stored[args["fact_id"]]
@@ -574,9 +580,11 @@ async def _commit_to(world: World, item: dict[str, Any]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_fact_about_an_alliance_that_ended_is_no_longer_current() -> None:
+@pytest.mark.parametrize("as_text", [False, True])
+async def test_a_fact_about_an_alliance_that_ended_is_no_longer_current(as_text: bool) -> None:
     """DL-14: 'they are allies' stayed in every context after the alliance broke."""
     world = WorldWithFacts()
+    world.as_text = as_text
     allied = {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"}
     await _commit_to(world, allied)
     assert world.current() == ["Vera and the guild are allies"]
@@ -607,3 +615,20 @@ async def test_facts_about_other_relationships_stay_current() -> None:
     await _commit_to(world, {**_link("Vera", "KNOWS", "Tomás Ferrán", ended=True), "summary": "Vera forgets Tomás"})
     assert "Vera and the guild are allies" in world.current()
     assert "Vera knows Tomás" not in world.current()
+
+
+@pytest.mark.asyncio
+async def test_the_checks_know_who_the_players_character_is() -> None:
+    """An off-screen move that decides for the player's character must be judged as such."""
+    keeper = CanonKeeper()
+
+    async def call(tool: str, args: dict[str, Any]) -> Any:
+        assert tool == "neo4j_world_now"
+        return [
+            {"name": "Vera", "state_tags": [], "is_player": True},
+            {"name": "Tomás", "state_tags": ["dead"], "is_player": False},
+        ]
+
+    keeper.call_tool = call  # type: ignore[method-assign]
+    stands = [f["statement"] for f in await keeper._world_now_facts(uuid4())]
+    assert stands == ["Right now, Tomás is dead.", "Right now, Vera is the player's character."]

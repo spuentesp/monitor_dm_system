@@ -61,16 +61,22 @@ class OffscreenMoveSignature(dspy.Signature):  # type: ignore[misc]
     A move is impossible only when it needs something the world denies: someone
     dead, captured or gone acting freely; a destroyed place used as if whole; a
     thing used or given by someone who no longer has it; someone in two places
-    at once; or deciding what the player's character does, says or feels.
+    at once; something that breaks a law of the world (such as bringing back
+    the dead where nothing does); or deciding what the player's character
+    does, says or feels.
 
     Everything else is possible. A plan, an intention, a rumour, a threat, a
     preparation, a change of course, an escalation, or a move that continues,
     adjusts or replaces an earlier move of the same side is possible. A detail
     the facts do not mention is new information, not a contradiction. A move
-    that only reacts to someone's death, capture or loss is possible.
+    that only reacts to someone's death, capture or loss is possible. Watching,
+    following, hunting, threatening or plotting against the player's character
+    is possible: only stating what that character does, says or feels is not.
     """
 
-    world_now = dspy.InputField(desc="How everyone and everything stands right now, and the established facts.")
+    world_now = dspy.InputField(
+        desc="The laws of the world, how everyone and everything stands right now, and the established facts."
+    )
     move = dspy.InputField(desc="The off-screen move a faction or character makes next.")
     impossible = dspy.OutputField(desc="Boolean: True only if the move needs something the world denies.")
     reason = dspy.OutputField(desc="If impossible, the fact of the world it denies. Otherwise empty.")

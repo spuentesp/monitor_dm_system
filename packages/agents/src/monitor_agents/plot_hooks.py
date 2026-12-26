@@ -97,8 +97,12 @@ class Contradiction(BaseModel):
         description="semantic | timeline | location | relationship | rule",
     )
     scope: str = Field(default="universe", description="universe | story | scene")
+    # Graph facts in conflict: a retcon retires one of them (CF-5).
     fact_a_id: str | None = None
     fact_b_id: str | None = None
+    # Events in conflict (timeline checks). They are not facts and cannot be retconned.
+    event_a_id: str | None = None
+    event_b_id: str | None = None
     suggested_resolutions: list[str] = Field(
         default_factory=lambda: [
             "retcon_older",
@@ -840,8 +844,8 @@ class PlotHookAgent(BaseAgent):
                         suggestion="Correct the event timing or retcon the event.",
                         conflict_type="timeline",
                         scope=scope,
-                        fact_a_id=event_id or None,
-                        fact_b_id=event_id or None,
+                        event_a_id=event_id or None,
+                        event_b_id=event_id or None,
                     )
                 )
             for later_id in event.get("timeline_before") or []:
@@ -856,8 +860,8 @@ class PlotHookAgent(BaseAgent):
                             suggestion="Remove one of the conflicting timeline edges.",
                             conflict_type="timeline",
                             scope=scope,
-                            fact_a_id=event_id or None,
-                            fact_b_id=str(later_id),
+                            event_a_id=event_id or None,
+                            event_b_id=str(later_id),
                         )
                     )
         return contradictions[:10]

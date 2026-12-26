@@ -582,7 +582,13 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not move:
             return {"impossible": True, "reason": "The move says nothing."}
         facts = [*await self._world_now_facts(universe_id), *await self._fetch_canon_facts(universe_id)]
-        world_now = "\n".join(f"- {f.get('statement')}" for f in facts if f.get("statement"))
+        axioms = await self._fetch_canon_axioms(universe_id)
+        world_now = "\n".join(
+            [
+                *(f"- Law of this world: {a.get('statement')}" for a in axioms if isinstance(a, dict) and a.get("statement")),
+                *(f"- {f.get('statement')}" for f in facts if f.get("statement")),
+            ]
+        )
         if not world_now:
             return {"impossible": False, "reason": ""}
         try:
@@ -2224,17 +2230,11 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 rows = json.loads(rows)
             except json.JSONDecodeError:
                 return []
-        stands = [
-            f"{row['name']} is {', '.join(row['state_tags'])}"
-            for row in (rows if isinstance(rows, list) else [])
-            if isinstance(row, dict) and row.get("state_tags")
-        ]
-        return [
-            {
-                "statement": f"Right now, {stand}."
-            }
-            for stand in stands
-        ]
+        listed = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("name")]
+        stands = [f"{row['name']} is {', '.join(row['state_tags'])}" for row in listed if row.get("state_tags")]
+        # Whose choices belong to the player: no one else may make them.
+        stands += [f"{row['name']} is the player's character" for row in listed if row.get("is_player")]
+        return [{"statement": f"Right now, {stand}."} for stand in stands]
 
     async def _evaluate_single(
         self,
@@ -3143,17 +3143,23 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not statement:
             raise ValueError("The resolution has no explanation to record")
 
+        resolution = str(content.get("resolution") or "")
+        retcon = resolution in self._RETCON_LOSER
         facts: list[dict[str, Any]] = []
         for raw_id in (content.get("fact_a_id"), content.get("fact_b_id")):
             if not raw_id:
                 continue
             fact = self._parse_tool_result(await self.call_tool("neo4j_get_fact", {"fact_id": str(UUID(str(raw_id)))}))
-            if not fact or str(fact.get("universe_id")) != str(universe_id):
-                raise ValueError("A fact of this contradiction is no longer in this world")
+            if fact and str(fact.get("universe_id")) != str(universe_id):
+                raise ValueError("A fact of this contradiction belongs to another world")
+            if not fact:
+                # An explanation stands without the fact; a retcon cannot.
+                if retcon:
+                    raise ValueError("A fact of this contradiction is no longer in this world")
+                continue
             facts.append(fact)
 
-        resolution = str(content.get("resolution") or "")
-        if resolution in self._RETCON_LOSER:
+        if retcon:
             if len(facts) != 2 or facts[0].get("id") == facts[1].get("id"):
                 raise ValueError("A retcon needs the two facts of the contradiction")
             facts.sort(key=lambda f: str(f.get("created_at") or ""))
@@ -3212,7 +3218,10 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             raw = await self.call_tool(
                 "neo4j_list_facts", {"filters": {"entity_id": entity_id, "status": "active", "limit": 100}}
             )
-            facts = raw if isinstance(raw, list) else self._parse_tool_result(raw).get("facts") or []
+            if isinstance(raw, str):
+                with suppress(json.JSONDecodeError):
+                    raw = json.loads(raw)
+            facts = raw if isinstance(raw, list) else (raw.get("facts") if isinstance(raw, dict) else None) or []
             for fact in facts:
                 props = dict(fact.get("properties") or {})
                 if props.get("holds_relationship") != key:

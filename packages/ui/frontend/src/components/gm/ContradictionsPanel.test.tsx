@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { gmApi, ApiError } from "@/lib/api";
+import { gmApi, ApiError, storiesApi } from "@/lib/api";
 import type { Contradiction } from "@/lib/types";
 import { ContradictionsPanel } from "./ContradictionsPanel";
 
@@ -27,6 +27,9 @@ function renderPanel() {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(storiesApi, "listStories").mockResolvedValue({
+    stories: [{ id: "s-1", title: "The Long Night" }],
+  } as unknown as Awaited<ReturnType<typeof storiesApi.listStories>>);
 });
 
 describe("ContradictionsPanel", () => {
@@ -113,12 +116,32 @@ describe("ContradictionsPanel", () => {
     await user.click(screen.getByRole("button", { name: /detect/i }));
     await screen.findByText("The king is dead");
     await user.selectOptions(screen.getByRole("combobox", { name: "Resolution" }), "retcon_older");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
     await user.click(screen.getByRole("button", { name: "Resolve" }));
 
     await waitFor(() => expect(resolve).toHaveBeenCalled());
     expect(resolve).toHaveBeenCalledWith(
-      expect.objectContaining({ resolution: "retcon_older", fact_a_id: "fa-1", fact_b_id: "fb-2" }),
+      expect.objectContaining({
+        resolution: "retcon_older",
+        fact_a_id: "fa-1",
+        fact_b_id: "fb-2",
+        story_id: "s-1",
+      }),
     );
+  });
+
+  it("asks which story reviews a resolution found across the universe", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({ contradictions: [CONTRADICTION] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+
+    // Without a story the route refuses it (422): the button says so first.
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeDisabled();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled();
   });
 
   it("does not offer a retcon when the facts have no ids", async () => {

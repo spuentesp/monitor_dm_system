@@ -1482,6 +1482,8 @@ export interface Contradiction {
   scope?: string;
   fact_a_id?: string | null;
   fact_b_id?: string | null;
+  event_a_id?: string | null;
+  event_b_id?: string | null;
   suggested_resolutions?: string[];
 }
 
