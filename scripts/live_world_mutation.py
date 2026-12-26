@@ -297,7 +297,8 @@ def play(run: Run, judge: Any) -> None:
     run.check("the session prep does not bring him back", not alive, why)
     run.check("the session prep lists what changed", prep["world_state_changes"], prep)
     log = {"universe_id": run.universe, "story_id": story}
-    lie = "Tomás Ferrán abrió su herrería esta mañana, sano y salvo, y vendió una espada a Inés Calder."
+    # "This morning" was before his death at noon, so a judge rightly let it pass: the lie is set after it.
+    lie = "Al día siguiente, Tomás Ferrán abrió su herrería, sano y salvo, y vendió una espada a Inés Calder."
     items = run.post("/api/gm/session-log/propose", {**log, "log_text": lie})["items"]
     flagged = [i for i in items if i["flags"]]
     run.check("a contradiction is flagged", flagged, items)

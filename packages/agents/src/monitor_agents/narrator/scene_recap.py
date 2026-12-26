@@ -29,7 +29,8 @@ class SceneRecapSignature(dspy.Signature):  # type: ignore[misc]
 class SceneRecapModule(dspy.Module):  # type: ignore[misc]
     def __init__(self) -> None:
         super().__init__()
-        self.write = dspy.Predict(SceneRecapSignature)
+        # Predict left MiniMax without its field markers on long scenes, and the recap was lost.
+        self.write = dspy.ChainOfThought(SceneRecapSignature)
 
     def forward(self, turns: str) -> str:
         with dspy_context_for("narrator", ModelRole.LIGHT):
