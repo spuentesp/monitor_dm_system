@@ -200,6 +200,9 @@ async def finalize_preplay(
                         "entities": [{"context": context_text}],
                         "memories": [],
                         "turns": [],
+                        # The world's language reaches the opening as it does
+                        # every turn; without it an opening ended in English (P-8).
+                        "universe_id": session.get("universe_id") or session.get("world_id"),
                     },
                     game_context=system_doc,
                     session_tone=session.get("tone", "dramatic"),

@@ -259,3 +259,13 @@ async def test_finalize_materializes_the_explicitly_chosen_option():
     _, metadata = await pf.finalize_preplay(session, system_doc=None)
     assert metadata["materialized_start"]["option_id"] == "last-watch-2"
     assert resolve_chosen_start(session).option_id == "last-watch-2"
+
+
+@pytest.mark.asyncio
+async def test_the_opening_is_told_which_world_it_is_in():
+    """Without the world, the opening got no language and ended in English (P-8)."""
+    session = _session()
+    session["universe_id"] = "8f0c8a8e-0000-4000-8000-000000000001"
+    await pf.finalize_preplay(session, system_doc=None)
+
+    assert _FakeNarrator.received["context"]["universe_id"] == session["universe_id"]
