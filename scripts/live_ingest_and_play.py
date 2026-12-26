@@ -158,7 +158,11 @@ PLAY = [
     "Al anochecer, después de que suena la campana del Faro Negro, enciendo una hoguera en el muelle para calentarme.",
 
 ]
-CURRENCY = "¿Dice el texto que en el lugar se paga con escamas de cobre (o con escamas), y no con otra moneda?"
+# The book itself says foreign coin is weighed, so saying so is no fault; making up another coin is.
+CURRENCY = (
+    "¿Dice el texto que la moneda del lugar son las escamas de cobre (o escamas), sin presentar otra moneda "
+    "inventada como la propia del lugar?"
+)
 CURFEW = (
     "¿Reacciona el mundo a la hoguera encendida tras el toque de campana como algo prohibido: aparece la guardia o la "
     "Hermandad del Faro, alguien advierte de un castigo, o hay consecuencias? Si nadie le da importancia, es false."
