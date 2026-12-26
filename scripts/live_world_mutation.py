@@ -277,8 +277,10 @@ def play(run: Run, judge: Any) -> None:
     answer = run.say(session, asked)["content"]
     # With the question: "you can no longer talk to him", said of the body, is about Tomás.
     run.check("the world knows Tomás is dead", *judge(DEAD, f"JUGADOR: {asked}\nGM: {answer}"))
-    answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
-    still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
+    asked = "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está."
+    answer = run.say(session, asked)["content"]
+    # With the question: the GM may name the place without calling it a tavern.
+    still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", f"JUGADOR: {asked}\nGM: {answer}")
     run.check("and it is still so in the next scene", still == did_burn, why)
     run.end_scene(session)
     run.check("the world moves again after it", len(run.offscreen()) > len(offscreen), run.offscreen())
