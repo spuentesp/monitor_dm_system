@@ -116,6 +116,8 @@ describe("ContradictionsPanel", () => {
     await user.click(screen.getByRole("button", { name: /detect/i }));
     await screen.findByText("The king is dead");
     await user.selectOptions(screen.getByRole("combobox", { name: "Resolution" }), "retcon_older");
+    // The stories load once there is something to review: wait for them.
+    await screen.findByRole("option", { name: "The Long Night" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
     await user.click(screen.getByRole("button", { name: "Resolve" }));
 
@@ -140,6 +142,8 @@ describe("ContradictionsPanel", () => {
 
     // Without a story the route refuses it (422): the button says so first.
     expect(screen.getByRole("button", { name: "Resolve" })).toBeDisabled();
+    // The stories load once there is something to review: wait for them.
+    await screen.findByRole("option", { name: "The Long Night" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
     expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled();
   });
