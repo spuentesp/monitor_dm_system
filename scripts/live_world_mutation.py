@@ -275,7 +275,8 @@ def play(run: Run, judge: Any) -> None:
     print("4. a second scene", flush=True)
     asked = "Pregunto a un vecino dónde puedo hablar con Tomás Ferrán, el herrero."
     answer = run.say(session, asked)["content"]
-    run.check("the world knows Tomás is dead", *judge(DEAD, answer))
+    # With the question: "you can no longer talk to him", said of the body, is about Tomás.
+    run.check("the world knows Tomás is dead", *judge(DEAD, f"JUGADOR: {asked}\nGM: {answer}"))
     answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
     still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
     run.check("and it is still so in the next scene", still == did_burn, why)
