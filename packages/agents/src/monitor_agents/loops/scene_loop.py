@@ -806,8 +806,13 @@ async def load_context(state: SceneState) -> dict[str, Any]:
         *prior_sp_facts,
         *[line for line in ledger_lines if line not in prior_sp_facts],
     ]
-    prior_facts = [f for f in state.established_facts if f not in state.director_notes and not f.startswith(WORLD_NOW)]
+    prior_facts = [
+        f
+        for f in state.established_facts
+        if f not in state.director_notes and not f.startswith((WORLD_NOW, WORLD_LAWS))
+    ]
     world_now = await _world_now(universe_id)
+    world_laws = await _world_laws(universe_id)
     known = {*state.director_notes, *prior_facts}
 
     updates: dict[str, Any] = {
@@ -831,7 +836,9 @@ async def load_context(state: SceneState) -> dict[str, Any]:
             *state.director_notes,
             *prior_facts,
             *[stmt for stmt in canon_statements if stmt not in known],
-            # Last, because the Narrator keeps the most recent facts.
+            # Last, because the Narrator keeps the most recent facts, and the
+            # GM only the last 20: a book's laws fell out behind its facts.
+            *([world_laws] if world_laws else []),
             *([world_now] if world_now else []),
         ],
     }
@@ -973,6 +980,7 @@ async def run_combat_node(state: SceneState) -> dict[str, Any]:
 
 
 WORLD_NOW = "WORLD NOW"
+WORLD_LAWS = "LAWS OF THIS WORLD"
 
 
 async def _world_now(universe_id: Any) -> str:
@@ -996,6 +1004,33 @@ async def _world_now(universe_id: Any) -> str:
     if not world:
         return ""
     return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): {world}"
+
+
+async def _world_laws(universe_id: Any) -> str:
+    """The world's canon laws, in one line, on every turn (P-8, I-4).
+
+    They reached the GM only through a knowledge search that found none, and
+    the newest canon facts, which a book's laws are not: a GM let a curfew
+    pass that the book punishes with a hand.
+    """
+    if not universe_id:
+        return ""
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_data.schemas.facts import AxiomFilter
+    from monitor_data.tools.neo4j_tools import neo4j_list_axioms
+
+    try:
+        axioms: list[Any] = await run_sync_read(
+            neo4j_list_axioms, AxiomFilter(universe_id=UUID(str(universe_id)), canon_level="canon", limit=200)
+        )
+    except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the laws (in _world_laws)
+        logger.warning("load_context: the laws of the world could not be read: %s", exc)
+        return ""
+    laws = [str(getattr(a, "statement", "") or "").strip() for a in axioms or []]
+    laws = [law for law in laws if law]
+    if not laws:
+        return ""
+    return f"{WORLD_LAWS} (they hold unless play changes them; breaking one has consequences): " + " | ".join(laws)
 
 
 async def _world_change_proposals(
