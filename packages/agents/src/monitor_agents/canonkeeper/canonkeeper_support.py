@@ -34,7 +34,7 @@ from monitor_data.schemas.agent_responses import CanonKeeperDecision, CanonKeepe
 # placement anyway — sustained presence is itself a promotion signal.
 FLAVOR_INTERACTION_THRESHOLD = 3
 
-_TOPOLOGY_KINDS = {"RELATIONSHIP", "STATE_CHANGE", "EVENT"}
+_TOPOLOGY_KINDS = {"RELATIONSHIP", "STATE_CHANGE", "EVENT", "WORLD_CHANGE"}
 
 
 def _proposal_kind(proposal: dict[str, Any]) -> str:

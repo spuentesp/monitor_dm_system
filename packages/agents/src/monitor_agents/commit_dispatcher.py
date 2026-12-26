@@ -75,6 +75,7 @@ class CommitDispatcherMixin:
         "entity_relationship": "_commit_entity_relationship",
         "state_update": "_commit_state_change",
         "state_change": "_commit_state_change",
+        "world_change": "_commit_world_change",
     }
 
     async def _commit_to_neo4j(
@@ -118,7 +119,10 @@ class CommitDispatcherMixin:
         # Normalize — KnowledgePack proposals use prefixed types
         proposal_type = proposal.get("proposal_type", "").lower()
         change_type = verdict.canon_node_type.lower() if verdict.canon_node_type else ""
-        type_key = proposal_type or change_type
+        # The proposer says what the change is. The verdict's node type is the
+        # model's wording, and only decides when the proposal does not say.
+        proposed_type = str(proposal.get("change_type") or "").lower()
+        type_key = proposal_type or (proposed_type if proposed_type in self._COMMIT_HANDLERS else change_type)
 
         # Check registry first (allows external handler registration)
         registry = get_handler_registry()
@@ -195,6 +199,7 @@ class CommitDispatcherMixin:
         "create_plot_thread": "story",
         "state_update": "entity",
         "state_change": "entity",
+        "world_change": "fact",
     }
 
     def _audit_commit(

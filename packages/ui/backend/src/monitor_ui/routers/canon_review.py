@@ -27,6 +27,9 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from monitor_agents.canonkeeper.agent import CanonKeeper
+from monitor_agents.canonkeeper.world_changes import REVIEWED_CHANGES
+from monitor_data.tenancy import OwnerViolationError
+from monitor_data.usage import QuotaExceededError
 from monitor_data.schemas.base import ProposalStatus, ProposalType
 from monitor_data.schemas.proposed_changes import (
     CanonOverrideRecord,
@@ -863,6 +866,24 @@ def _hard_flag_kinds(flags: list[ProposalReviewFlag]) -> set[str]:
     return {f.kind for f in flags} & HARD_REFUSABLE_FLAG_KINDS
 
 
+async def _apply_to_world(proposal: ProposedChangeResponse) -> None:
+    """Write an accepted change to the world, through CanonKeeper (CF-8, step 6)."""
+    universe_id = None
+    if proposal.scene_id:
+        universe_id = await _universe_of_scene(proposal.scene_id)
+    if universe_id is None and proposal.story_id:
+        universe_id = await _universe_of_story(proposal.story_id)
+    if universe_id is None:
+        raise HTTPException(status_code=409, detail="The world of this proposal could not be found.")
+    try:
+        await CanonKeeper().commit_reviewed_change(proposal.model_dump(mode="json"), UUID(str(universe_id)))
+    except (QuotaExceededError, OwnerViolationError):
+        raise
+    except Exception as exc:
+        log.warning("accepted_change_not_applied", proposal_id=str(proposal.proposal_id), error=str(exc))
+        raise HTTPException(status_code=503, detail="The change could not be applied. It is still pending.") from exc
+
+
 @router.post("/canon-review/{proposal_id}/accept", response_model=ProposedChangeResponse)
 async def accept_proposal(
     proposal_id: str,
@@ -973,6 +994,10 @@ async def accept_proposal(
         except Exception as exc:
             log.warning("knowledge correction failed for %s: %s", proposal_id, exc)
             raise HTTPException(status_code=503, detail="Could not apply the knowledge correction.") from exc
+
+    if proposal.proposal_type in REVIEWED_CHANGES and not is_knowledge_correction:
+        # Before the status: a change that could not be applied stays pending.
+        await _apply_to_world(proposal)
 
     with db_op():
         try:

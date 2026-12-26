@@ -14,6 +14,7 @@ Split (per LIBRARY_PLAN §1.2):
 """
 
 import dspy
+from monitor_agents.canonkeeper.world_changes import WORLD_CHANGES_DESC
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -170,10 +171,7 @@ class NarratorSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
     proposed_changes: str = dspy.OutputField(
-        desc=(
-            "JSON array of proposed world-state changes implicit in the narration. "
-            "Each item: {change_type, summary, content}. Empty array [] if none."
-        )
+        desc=WORLD_CHANGES_DESC,
     )
     narrative_time_elapsed: str = dspy.OutputField(
         desc=(

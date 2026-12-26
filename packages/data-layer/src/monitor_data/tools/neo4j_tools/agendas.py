@@ -12,8 +12,14 @@ from uuid import UUID, uuid4
 
 from monitor_data.db.neo4j import get_neo4j_client
 from monitor_data.tenancy import acting_owner, assert_agenda_write, assert_universe_write
+from monitor_data.tools._shared import to_native_datetime
 
 logger = logging.getLogger(__name__)
+
+
+def _plain(agenda: dict[str, Any]) -> dict[str, Any]:
+    """The agenda with Python dates: a Neo4j date cannot be sent as JSON."""
+    return {key: to_native_datetime(value) for key, value in agenda.items()}
 
 
 def neo4j_create_agenda(params: dict[str, Any]) -> dict[str, Any]:
@@ -64,23 +70,30 @@ def neo4j_create_agenda(params: dict[str, Any]) -> dict[str, Any]:
         },
     )
 
-    return res[0]["agenda"] if res else {}
+    return _plain(res[0]["agenda"]) if res else {}
 
 
 def neo4j_list_agendas(universe_id: UUID, status: str | None = "active") -> list[dict[str, Any]]:
     """
     List agendas for a universe, optionally filtered by status.
+
+    The agenda of someone dead or destroyed is not active, whatever its status
+    says: nobody is left to pursue it.
     """
     client = get_neo4j_client()
     query = """
     MATCH (a:Agenda)-[:IN_UNIVERSE]->(u:Universe {id: $uid})
     WHERE ($status IS NULL OR a.status = $status)
     OPTIONAL MATCH (owner)-[:DRIVEN_BY]->(a)
-    RETURN a {.*, owner_id: owner.id, owner_name: owner.name} as agenda
+    WITH a, owner
+    WHERE coalesce($status, '') <> 'active'
+       OR none(tag IN coalesce(owner.state_tags, []) WHERE tag IN ['dead', 'destroyed'])
+    RETURN a {.*, owner_id: owner.id, owner_name: owner.name,
+        is_player: EXISTS { (owner)-[:PARTICIPATES]->(:Story) }} as agenda
     ORDER BY a.created_at DESC
     """
     res = client.execute_read(query, {"uid": str(universe_id), "status": status})
-    return [record["agenda"] for record in res]
+    return [_plain(record["agenda"]) for record in res]
 
 
 def neo4j_update_agenda_clock(agenda_id: UUID, tick: int) -> dict[str, Any]:
@@ -107,4 +120,4 @@ def neo4j_update_agenda_clock(agenda_id: UUID, tick: int) -> dict[str, Any]:
     RETURN a {.*} as agenda
     """
     res = client.execute_write(query, {"id": str(agenda_id), "tick": tick})
-    return res[0]["agenda"] if res else {}
+    return _plain(res[0]["agenda"]) if res else {}

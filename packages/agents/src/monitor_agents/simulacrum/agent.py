@@ -24,6 +24,7 @@ from monitor_agents.simulacrum.simulacrum import (
     OpportunistSimulacrumSignature,
     RealistSimulacrumSignature,
 )
+from monitor_agents.utils.world_now import describe_world
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +60,16 @@ class SimulacrumAgent(BaseAgent):
         # 1. Fetch active agendas from Neo4j
         agendas = await self.call_tool("neo4j_list_agendas", {"universe_id": str(universe_id), "status": "active"})
 
+        # What a player's character does is the player's to say.
+        agendas = [a for a in agendas or [] if not a.get("is_player")]
+
         if not agendas:
             logger.info(f"No active agendas found for universe {universe_id}. Simulation skipped.")
             return []
+
+        world = await self.call_tool("neo4j_world_now", {"universe_id": str(universe_id)})
+        rows = [row for row in (world if isinstance(world, list) else []) if isinstance(row, dict) and row.get("name")]
+        world_state = describe_world(rows) or "unknown"
 
         events_str = json.dumps(recent_high_impact_events, indent=2, default=str)
         time_str = current_time.isoformat()
@@ -94,6 +102,7 @@ class SimulacrumAgent(BaseAgent):
                             high_impact_events=events_str,
                             faction_name=owner_name,
                             faction_agenda=agenda_context,
+                            world_state=world_state,
                         )
 
                         # 2. Get Realist proposal
@@ -102,10 +111,13 @@ class SimulacrumAgent(BaseAgent):
                             high_impact_events=events_str,
                             faction_name=owner_name,
                             faction_agenda=agenda_context,
+                            world_state=world_state,
                         )
 
                         # 3. Reconcile
                         final_res = self._reconciler(
+                            faction_name=owner_name,
+                            world_state=world_state,
                             opportunist_move=opp_res.proposed_move,
                             realist_move=real_res.proposed_move,
                             world_tone=world_tone,
@@ -124,6 +136,7 @@ class SimulacrumAgent(BaseAgent):
                                         "owner_name": owner_name,
                                         "tick": final_res.clock_tick,
                                         "move_details": final_res.final_decision,
+                                        "move_summary": final_res.summary,
                                         "reasoning": f"Opp: {opp_res.reasoning} | Real: {real_res.reasoning}",
                                     },
                                     "magnitude": 5,
@@ -138,6 +151,9 @@ class SimulacrumAgent(BaseAgent):
                                     "change_type": "create_fact",
                                     "summary": final_res.summary,
                                     "content": {
+                                        "owner_name": owner_name,
+                                        "move_details": final_res.final_decision,
+                                        "move_summary": final_res.summary,
                                         "statement": f"Background move by {owner_name}: {final_res.final_decision}",
                                         "confidence": 0.8,
                                         "tags": ["simulacrum", "faction_move"],

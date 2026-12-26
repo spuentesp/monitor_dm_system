@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import structlog
 
+import asyncio
 import json
 import logging
 import re
@@ -35,6 +36,7 @@ from uuid import UUID, uuid4
 from monitor_data.schemas.coverage import CoverageSnapshot, CoverageThresholds, WorldCoverage
 
 from monitor_agents.base import BaseAgent
+from monitor_agents.canonkeeper.world_changes import WORLD_CHANGE, entity_key, parse_world_change
 from monitor_agents.world_architect.world_architect import (
     WorldArchitectModule,
     WorldGapAnalysisModule,
@@ -144,6 +146,15 @@ class WorldArchitect(BaseAgent):
 
         response_text = result.response
         proposals = self._parse_proposals(result.extracted_proposals, universe_id)
+        # A message about this world also describes the world itself. Creating it
+        # again would move the session to an empty twin with the same name.
+        if universe_id and any(p["change_type"] == "universe" for p in proposals):
+            current = await self._universe_name(universe_id)
+            proposals = [
+                p
+                for p in proposals
+                if p["change_type"] != "universe" or entity_key(p["payload"]["name"]) != entity_key(current)
+            ]
 
         # Determinism guard (T-096): if the user explicitly asked to create an
         # entity but the LLM extraction produced none, synthesize it directly so
@@ -727,6 +738,27 @@ class WorldArchitect(BaseAgent):
             "status": "pending",
         }
 
+    @staticmethod
+    def _linked_fact(item: dict[str, Any]) -> dict[str, Any] | None:
+        """A fact that also sets a relationship or a state, or ``None`` for a plain one."""
+        change = parse_world_change(
+            {
+                "summary": item.get("statement"),
+                "entities": item.get("entity_names"),
+                "relationship": item.get("relationship"),
+                "state": item.get("state"),
+            }
+        )
+        if change is None or not (change["content"]["relationship"] or change["content"]["state"]):
+            return None
+        return dict(change["content"])
+
+    async def _universe_name(self, universe_id: UUID) -> str:
+        from monitor_data.tools.neo4j_tools.core import neo4j_get_universe
+
+        current = await asyncio.to_thread(neo4j_get_universe, universe_id)
+        return current.name if current else ""
+
     def _parse_proposals(
         self,
         raw_proposals: str,
@@ -811,6 +843,10 @@ class WorldArchitect(BaseAgent):
                         "payload": {
                             "name": item.get("name", ""),
                             "entity_type": item.get("entity_type", "concept"),
+                            "sub_type": item.get("sub_type") or None,
+                            # A person or a place of the world, unless it is a kind of thing:
+                            # only those can take part in play and change with it.
+                            "is_archetype": item.get("is_archetype") is True,
                             "description": item.get("description", ""),
                             "properties": item.get("properties", {}),
                             "confidence": 0.9,
@@ -833,6 +869,19 @@ class WorldArchitect(BaseAgent):
                             "domain": item.get("domain", "general"),
                             "confidence": 0.9,
                         },
+                        "source": "world_architect",
+                        "status": "pending",
+                    }
+                )
+            elif item_type == "lore_fact" and (change := self._linked_fact(item)):
+                proposals.append(
+                    {
+                        "proposal_id": proposal_id,
+                        "proposal_type": WORLD_CHANGE,
+                        "change_type": "fact",
+                        "universe_id": uid,
+                        "summary": f"Create fact: {change['statement'][:60]}",
+                        "content": {**change, "evidence_refs": [f"world_architect:{proposal_id}"]},
                         "source": "world_architect",
                         "status": "pending",
                     }
@@ -885,7 +934,11 @@ class WorldArchitect(BaseAgent):
         # Partition proposals: containers must be created before children
         container_types = {"multiverse", "universe"}
         containers = [p for p in proposals if p.get("change_type") in container_types]
-        children = [p for p in proposals if p.get("change_type") not in container_types]
+        # Entities first: facts and relationships are about them.
+        children = sorted(
+            (p for p in proposals if p.get("change_type") not in container_types),
+            key=lambda p: p.get("change_type") != "entity",
+        )
 
         for proposal in containers + children:
             p_type = proposal.get("change_type")
@@ -944,8 +997,6 @@ class WorldArchitect(BaseAgent):
                     url = proposal.get("payload", {}).get("url")
                     if url:
                         # 1. Trigger async indexing
-                        import asyncio
-
                         asyncio.create_task(
                             indexer.index_uri(
                                 url,

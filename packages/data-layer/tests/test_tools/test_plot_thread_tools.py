@@ -659,7 +659,7 @@ def test_list_plot_threads_all(
     mock_neo4j_client: Mock,
     plot_thread_data: dict[str, Any],
 ):
-    """Test listing all plot threads."""
+    """Test listing all plot threads of a universe."""
     mock_get_client.return_value = mock_neo4j_client
 
     mock_neo4j_client.execute_read.side_effect = [
@@ -675,7 +675,7 @@ def test_list_plot_threads_all(
         ],
     ]
 
-    params = PlotThreadFilter()
+    params = PlotThreadFilter(universe_id=uuid4())
 
     result = neo4j_list_plot_threads(params)
 
@@ -740,6 +740,7 @@ def test_list_plot_threads_filter_by_type(
     ]
 
     params = PlotThreadFilter(
+        universe_id=uuid4(),
         thread_type=PlotThreadType.MAIN,
     )
 
@@ -772,6 +773,7 @@ def test_list_plot_threads_filter_by_status(
     ]
 
     params = PlotThreadFilter(
+        universe_id=uuid4(),
         status=PlotThreadStatus.OPEN,
     )
 
@@ -839,6 +841,7 @@ def test_list_plot_threads_pagination(
     ]
 
     params = PlotThreadFilter(
+        universe_id=uuid4(),
         limit=1,
         offset=1,
     )
@@ -874,6 +877,7 @@ def test_list_plot_threads_sorting(
     ]
 
     params = PlotThreadFilter(
+        universe_id=uuid4(),
         sort_by="urgency",
         sort_order="desc",
     )
@@ -910,7 +914,7 @@ def test_list_plot_threads_filter_by_priority(
         ],
     ]
 
-    params = PlotThreadFilter(priority=ThreadPriority.MAIN)
+    params = PlotThreadFilter(universe_id=uuid4(), priority=ThreadPriority.MAIN)
     result = neo4j_list_plot_threads(params)
 
     assert result.total == 1

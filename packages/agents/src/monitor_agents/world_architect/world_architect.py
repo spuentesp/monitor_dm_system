@@ -20,6 +20,7 @@ Split (per LIBRARY_PLAN §1.2):
 import dspy
 from monitor_data.schemas.llm_config import ModelRole
 
+from monitor_agents.canonkeeper.world_changes import RELATIONSHIPS_DESC, STATE_TAGS_DESC
 from monitor_agents.dspy_runtime import dspy_context_for
 
 # =============================================================================
@@ -55,7 +56,7 @@ class WorldArchitectSignature(dspy.Signature):  # type: ignore[misc]
     - If unsure about a detail, ask about it in the response instead
     - Each extracted element must have a clear source in the user's message
     - IMPORTANT: When creating a new multiverse or starting from scratch, proactively ask the user for URLs, lore documents, or reference files they want to use as a foundation, and offer to help weave the initial relationships and factions of the world.
-    - Entities can be extracted with ANY `entity_type` (e.g. 'spell', 'vehicle', 'technology', 'race'). The system will adapt them.
+    - Anything can be an entity: what does not fit an `entity_type` goes as the closest one, with a `sub_type` (e.g. 'spell', 'vehicle', 'technology', 'race').
     """
 
     user_message: str = dspy.InputField(desc="The user's latest message describing aspects of their world")
@@ -99,15 +100,22 @@ class WorldArchitectSignature(dspy.Signature):  # type: ignore[misc]
             'Each item: {"type": "entity"|"axiom"|"lore_fact"|"multiverse"|"universe"|"web_fetch", ...details}. '
             "\n"
             'For type=entity: {"type": "entity", "name": str, "entity_type": '
-            'str (ANY type, e.g., "character", "faction", "location", "technology", etc.), '
+            '"character"|"faction"|"location"|"object"|"concept", "sub_type": str (free, e.g. "spell", "tavern"), '
+            '"is_archetype": true ONLY for a kind of thing (a species, a profession), false for a '
+            'particular person, place, group or thing, '
             '"description": str, "properties": {}} '
+            "Write entity_type in English exactly as listed, whatever the user's language. "
+
             "\n"
             'For type=axiom: {"type": "axiom", "statement": str, '
             '"domain": "magic"|"physics"|"society"|"religion"|"technology"|"nature"|"general"} '
             "\n"
             'For type=lore_fact: {"type": "lore_fact", "statement": str, '
             '"fact_type": "state"|"relationship"|"attribute"|"occurrence", '
-            '"entity_names": [str]} '
+            '"entity_names": [str], "relationship": {"from": name, "type": TYPE, "to": name} or null, '
+            '"state": {"entity": name, "add_tags": [tag]} or null} '
+            "Give relationship whenever the fact links two entities (owner, leader, ally, enemy, where "
+            f"someone is), one lore_fact per link. {RELATIONSHIPS_DESC} {STATE_TAGS_DESC} "
             "\n"
             'For type=multiverse: {"type": "multiverse", "name": str, "system_name": str, "description": str} '
             "\n"

@@ -10,6 +10,7 @@ from monitor_data.tools.neo4j_tools import (
     neo4j_get_entities_by_scene,
     neo4j_get_entity_neighborhood,
     neo4j_get_scene_relevant_entities,
+    neo4j_world_now,
 )
 
 
@@ -573,3 +574,18 @@ def test_find_ranked_paths_sorts_by_hop_count(mock_get_client: Mock) -> None:
     assert len(rows) == 2
     assert rows[0]["hop_count"] == 1
     assert rows[1]["hop_count"] == 2
+
+
+# neo4j_world_now tests
+@patch("monitor_data.tools.neo4j_tools.traversal.get_neo4j_client")
+def test_world_now_reads_one_world_and_caps_the_list(mock_get_client: Mock) -> None:
+    read = mock_get_client.return_value.execute_read
+    read.return_value = [
+        {"name": "Tomás", "entity_type": "character", "state_tags": ["dead"], "owner": None, "location": "Plaza"}
+    ]
+    universe_id = uuid4()
+
+    rows = neo4j_world_now(universe_id, limit=9999)
+
+    assert rows[0]["state_tags"] == ["dead"]
+    assert read.call_args.args[1] == {"universe_id": str(universe_id), "limit": 200}

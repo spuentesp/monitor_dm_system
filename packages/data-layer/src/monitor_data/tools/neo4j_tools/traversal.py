@@ -36,6 +36,31 @@ def neo4j_get_entities_by_scene(scene_id: UUID, limit: int = 30) -> list[dict[st
     return [dict(row) for row in results]
 
 
+def neo4j_world_now(universe_id: UUID, limit: int = 80) -> list[dict[str, Any]]:
+    """The entities of a world and how each one stands now (DL-2, DL-14).
+
+    The ones with the most recorded facts come first, then the newest.
+    """
+    results = get_neo4j_client().execute_read(
+        """
+        MATCH (e:Entity {universe_id: $universe_id})
+        WHERE coalesce(e.is_archetype, false) = false
+        OPTIONAL MATCH (f:Fact)-[:INVOLVES]->(e)
+        WITH e, count(f) AS facts
+        ORDER BY facts DESC, e.created_at DESC
+        LIMIT $limit
+        RETURN e.name AS name,
+               e.entity_type AS entity_type,
+               coalesce(e.state_tags, []) AS state_tags,
+               head([(o:Entity)-[:OWNS]->(e) | o.name]) AS owner,
+               head([(e)-[:LOCATED_IN]->(p:Entity) | p.name]) AS location,
+               EXISTS { (e)-[:PARTICIPATES]->(:Story) } AS is_player
+        """,
+        {"universe_id": str(universe_id), "limit": max(1, min(int(limit), 200))},
+    )
+    return [dict(row) for row in results]
+
+
 def neo4j_get_scene_relevant_entities(scene_id: UUID, limit: int = 30) -> list[dict[str, Any]]:
     """Alias for scene-scoped entity retrieval used by traversal pipelines."""
     return neo4j_get_entities_by_scene(scene_id=scene_id, limit=limit)

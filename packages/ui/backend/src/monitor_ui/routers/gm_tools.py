@@ -74,6 +74,7 @@ from monitor_data.schemas.gm_prep import (
 )
 from monitor_data.schemas.proposed_changes import (
     Evidence,
+    ProposalReviewFlag,
     ProposedChangeCreate,
     ProposedChangeFilter,
 )
@@ -589,6 +590,7 @@ async def _create_capture_proposals(
         }
         ids: list[str] = []
         errs: list[str] = []
+        changes = {str(c.get("statement") or ""): c for c in insight.changes}
         for fact in insight.candidate_facts:
             statement = str(fact or "").strip()
             if not statement or statement in existing_statements:
@@ -602,6 +604,7 @@ async def _create_capture_proposals(
                 "locations": list(insight.locations),
                 "captured_at": datetime.now(UTC).isoformat(),
                 "capture_entry_id": req.entry_id,
+                **{k: changes.get(statement, {}).get(k) for k in ("entities", "state", "relationship")},
             }
             try:
                 proposal = mongodb_create_proposed_change(
@@ -1637,6 +1640,7 @@ async def session_log_propose(
                             "participants": list(item.participants),
                             "locations": list(item.locations),
                             "session_log_batch_id": batch_id,
+                            **item.world_change(),
                         },
                         evidence=_capture_evidence(batch_id),
                         confidence=0.75,
@@ -1647,6 +1651,19 @@ async def session_log_propose(
                         needs_review=needs_review,
                         review_reason=review_reason,
                         review_source="gm_session_log_flags" if needs_review else None,
+                        # The accept route asks for a reason when this is set. It
+                        # would not find the conflict again by itself: it checks
+                        # the statement without knowing that it has just happened.
+                        review_flags=[
+                            ProposalReviewFlag(
+                                kind="direct_contradiction",
+                                severity="high",
+                                explanation=str(direct_flag.get("explanation") or "")[:2000],
+                                detected_at=datetime.now(UTC),
+                            )
+                        ]
+                        if direct_flag
+                        else [],
                     )
                 )
                 ids.append(str(proposal.proposal_id))

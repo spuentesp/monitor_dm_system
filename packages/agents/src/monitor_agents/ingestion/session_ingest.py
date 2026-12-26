@@ -12,6 +12,7 @@ import dspy
 from pydantic import BaseModel, Field
 
 from monitor_agents.base import BaseAgent
+from monitor_agents.canonkeeper.world_changes import ENTRY_CHANGES_DESC
 
 
 def _entry_result(result: Any, entry_id: str) -> dict[str, Any]:
@@ -88,6 +89,7 @@ class CaptureEntrySignature(dspy.Signature):  # type: ignore[misc]
     candidate_facts: list[str] = dspy.OutputField(
         desc="World-state claims implied by the entry (no dialogue, no trivia)"
     )
+    world_changes: str = dspy.OutputField(desc=ENTRY_CHANGES_DESC)
     advances_thread: str = dspy.OutputField(desc="Title of the open thread this entry advances, or an empty string")
 
 

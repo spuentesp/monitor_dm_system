@@ -29,6 +29,7 @@ from monitor_data.schemas.base import Speaker
 from monitor_data.usage import QuotaExceededError
 
 from monitor_agents.base import BaseAgent
+from monitor_agents.canonkeeper.world_changes import read_array
 from monitor_agents.dspy_runtime import resolve_dynamic_role
 from monitor_agents.llm_errors import (
     LLMErrorClass,
@@ -1385,26 +1386,7 @@ class Narrator(BaseAgent):
             lines = [line for line in lines if not line.strip().startswith("```")]
             text = "\n".join(lines).strip()
 
-        try:
-            parsed = json.loads(text)
-        except (json.JSONDecodeError, TypeError):
-            # DSPy sometimes wraps the JSON in prose — try to extract the array
-            start = text.find("[")
-            end = text.rfind("]")
-            if start != -1 and end != -1 and end > start:
-                try:
-                    parsed = json.loads(text[start : end + 1])
-                except (json.JSONDecodeError, TypeError):
-                    logger.warning(
-                        "narrator: JSON parse failed after DSPy prose extraction, returning []",
-                        exc_info=True,
-                    )
-                    return []
-            else:
-                return []
-
-        if not isinstance(parsed, list):
-            return []
+        parsed = read_array(text)
 
         # Validate each entry has the minimum required shape
         valid = [
@@ -1412,6 +1394,8 @@ class Narrator(BaseAgent):
                 "change_type": item.get("change_type", "narrative_implication"),
                 "summary": item.get("summary", ""),
                 "content": item.get("content", {}),
+                # The structured half of the contract (see world_changes.py).
+                **{key: item[key] for key in ("entities", "state", "relationship") if key in item},
             }
             for item in parsed
             if isinstance(item, dict)

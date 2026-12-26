@@ -194,6 +194,10 @@ class StateTag(StrEnum):
     UNCONSCIOUS = "unconscious"
     WOUNDED = "wounded"
 
+    # Condition of places and objects
+    DAMAGED = "damaged"
+    DESTROYED = "destroyed"
+
     # Visibility
     HIDDEN = "hidden"
     REVEALED = "revealed"

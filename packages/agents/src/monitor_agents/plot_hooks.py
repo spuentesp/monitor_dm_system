@@ -153,6 +153,12 @@ class Handout(BaseModel):
 # =============================================================================
 
 
+def _threads_of(universe_id: UUID, story_id: UUID | None = None) -> dict[str, Any]:
+    """Filter for the plot threads still running in one story, or in one universe."""
+    scope = {"story_id": str(story_id)} if story_id else {"universe_id": str(universe_id)}
+    return {**scope, "unresolved": True}
+
+
 class PlotHookAgent(BaseAgent):
     """
     Detects dangling plot threads and suggests narrative hooks.
@@ -199,7 +205,7 @@ class PlotHookAgent(BaseAgent):
         # 1. Fetch open plot threads from Neo4j
         threads_result = await self.call_tool(
             "neo4j_list_plot_threads",
-            {"params": {"status": "active"}},
+            {"params": _threads_of(universe_id, story_id)},
         )
         threads = self._parse_result(threads_result, "threads", [])
 
@@ -425,7 +431,7 @@ class PlotHookAgent(BaseAgent):
         # 2. Fetch open threads
         threads_result = await self.call_tool(
             "neo4j_list_plot_threads",
-            {"params": {"status": "active"}},
+            {"params": _threads_of(universe_id, story_id)},
         )
         threads = self._parse_result(threads_result, "threads", [])
 
@@ -451,11 +457,11 @@ class PlotHookAgent(BaseAgent):
         # 6. Get world state changes from recent facts
         facts_result = await self.call_tool(
             "neo4j_list_facts",
-            {"universe_id": str(universe_id), "limit": 10},
+            {"filters": {"universe_id": str(universe_id), "limit": 10}},
         )
         facts = self._parse_result(facts_result, "facts", [])
         world_changes = [
-            f.get("content", f.get("text", "")) for f in facts[:5] if f.get("canon_level") in ("canon", "established")
+            f.get("statement") or f.get("content", "") for f in facts[:5] if f.get("canon_level") in ("canon", "established")
         ]
 
         checklist = [PrepItem(category="npc", description=f"Review NPC: {npc}") for npc in list(set(npc_reminders))[:3]]
@@ -598,7 +604,7 @@ class PlotHookAgent(BaseAgent):
         else:
             entities_result = await self.call_tool(
                 "neo4j_list_entities",
-                {"universe_id": str(universe_id), "limit": 10},
+                {"filters": {"universe_id": str(universe_id), "limit": 10}},
             )
             entities = self._parse_result(entities_result, "entities", [])
             for e in entities[:8]:
@@ -607,14 +613,14 @@ class PlotHookAgent(BaseAgent):
         # 2. Fetch relevant facts
         facts_result = await self.call_tool(
             "neo4j_list_facts",
-            {"universe_id": str(universe_id), "limit": 15},
+            {"filters": {"universe_id": str(universe_id), "limit": 15}},
         )
         facts = self._parse_result(facts_result, "facts", [])
 
         fact_list = []
         for f in facts[:10]:
             canon = f.get("canon_level", "unknown")
-            content = f.get("content", f.get("text", ""))
+            content = f.get("statement") or f.get("content", "")
             # Filter by spoiler level
             if spoiler_level == "safe" and canon in ("secret", "hidden"):
                 continue
@@ -623,7 +629,7 @@ class PlotHookAgent(BaseAgent):
         # 3. Fetch open threads for narrative hooks
         threads_result = await self.call_tool(
             "neo4j_list_plot_threads",
-            {"params": {"status": "active"}},
+            {"params": _threads_of(universe_id, story_id)},
         )
         threads = self._parse_result(threads_result, "threads", [])
         thread_summaries = [f"- {t.get('title', 'Untitled')}: {t.get('description', '')}" for t in threads[:5]]
@@ -989,7 +995,8 @@ class PlotHookAgent(BaseAgent):
             if isinstance(key, str):
                 return result.get(key, default)
             return result
-        return default
+        # Some tools, such as neo4j_list_facts, return the list itself.
+        return result if isinstance(result, list) and isinstance(key, str) else default
 
 
 # =============================================================================

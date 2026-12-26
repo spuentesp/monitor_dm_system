@@ -287,6 +287,7 @@ AUTHORITY_MATRIX = {
     # =========================================================================
     "neo4j_get_entities_by_names": ["*"],
     "neo4j_get_entities_by_scene": ["*"],
+    "neo4j_world_now": ["*"],
     "neo4j_get_scene_relevant_entities": ["*"],
     "neo4j_get_entity_neighborhood": ["*"],
     "neo4j_find_ranked_paths": ["*"],
