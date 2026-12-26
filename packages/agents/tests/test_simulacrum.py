@@ -197,7 +197,7 @@ class TestRunWorldTickCouncil:
         assert len(result) >= 1
         fact_proposals = [p for p in result if p["change_type"] == "create_fact"]
         assert len(fact_proposals) >= 1
-        assert "Shadow Network" in fact_proposals[0]["content"]["statement"]
+        assert fact_proposals[0]["content"]["statement"] == "Shadow Network: Begin disinformation"  # no English label (P-8)
 
     @pytest.mark.asyncio
     async def test_skips_agenda_on_dspy_failure(self, mock_dspy_context):

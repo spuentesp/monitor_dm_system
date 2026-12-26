@@ -37,6 +37,8 @@ def test_an_opening_written_before_the_player_speaks_follows_the_world() -> None
 @pytest.mark.parametrize(
     ("module", "signature", "field"),
     [
+        ("monitor_agents.simulacrum.simulacrum", "OpportunistSimulacrumSignature", "proposed_move"),
+        ("monitor_agents.simulacrum.simulacrum", "RealistSimulacrumSignature", "proposed_move"),
         ("monitor_agents.simulacrum.simulacrum", "CouncilReconcilerSignature", "final_decision"),
         ("monitor_agents.simulacrum.simulacrum", "CouncilReconcilerSignature", "summary"),
         ("monitor_agents.story.story", "StoryLedgerSignature", "summary"),

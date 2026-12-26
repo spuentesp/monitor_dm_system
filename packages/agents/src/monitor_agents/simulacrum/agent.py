@@ -156,7 +156,7 @@ class SimulacrumAgent(BaseAgent):
                                     "owner_name": owner_name,
                                     "move_details": final_res.final_decision,
                                     "move_summary": final_res.summary,
-                                    "statement": f"Background move by {owner_name}: {final_res.final_decision}",
+                                    "statement": f"{owner_name}: {final_res.final_decision}",
                                     "confidence": 0.8,
                                     "tags": ["simulacrum", "faction_move"],
                                 },

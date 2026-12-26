@@ -31,7 +31,7 @@ class OpportunistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
 
-    proposed_move: str = dspy.OutputField(desc="A bold, dramatic action or clock advancement.")
+    proposed_move: str = dspy.OutputField(desc=f"A bold, dramatic action or clock advancement. {WORLD_LANGUAGE_RULE}")
     reasoning: str = dspy.OutputField(desc="Why this move creates the best narrative tension.")
 
 
@@ -56,7 +56,7 @@ class RealistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
 
-    proposed_move: str = dspy.OutputField(desc="A logical, grounded action or clock advancement.")
+    proposed_move: str = dspy.OutputField(desc=f"A logical, grounded action or clock advancement. {WORLD_LANGUAGE_RULE}")
     reasoning: str = dspy.OutputField(desc="Why this move is the most believable response.")
 
 
