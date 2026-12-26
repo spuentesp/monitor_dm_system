@@ -2539,7 +2539,10 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "confidence": payload.get("confidence") or canon_props.get("confidence", 0.9),
                     "source_ref": payload.get("source_ref"),
                     "tags": payload.get("tags", []),
-                    "canon_level": payload.get("canon_level", "proposed"),
+                    # An axiom the GM accepted for this world is one of its laws. Left
+                    # "proposed", no check that reads the world's laws ever saw it.
+                    "canon_level": payload.get("canon_level")
+                    or ("canon" if proposal.get("status") == "accepted" else "proposed"),
                     # AxiomAuthority is a closed enum (physics/society/metaphysics/
                     # genre) — "source" (valid for entities) is NOT valid here and
                     # silently dropped every ingested/quick-world axiom. Derive a

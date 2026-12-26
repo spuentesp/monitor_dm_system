@@ -429,6 +429,18 @@ class TestCommitToNeo4j:
         assert tool_name == "neo4j_create_axiom"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("status", "level"), [("accepted", "canon"), ("pending", "proposed")])
+    async def test_an_accepted_axiom_is_a_law_of_the_world(self, monkeypatch, status, level):
+        """An ingested law the GM accepted stayed "proposed", unseen by every check of the world's laws."""
+        _patch_commit_mongo(monkeypatch)
+        ck = CanonKeeper.__new__(CanonKeeper)
+        ck.call_tool = AsyncMock()
+        p = _proposal(change_type="axiom", payload={"statement": "The dead never return", "domain": "metaphysics"})
+        p["status"] = status
+        await ck._commit_to_neo4j(_verdict(canon_node_type="axiom"), p)
+        assert ck.call_tool.call_args[0][1]["params"]["canon_level"] == level
+
+    @pytest.mark.asyncio
     async def test_world_truth_type_calls_neo4j_create_axiom(self, monkeypatch):
         _patch_commit_mongo(monkeypatch)
         ck = CanonKeeper.__new__(CanonKeeper)
