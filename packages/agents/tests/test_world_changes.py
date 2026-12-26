@@ -659,6 +659,41 @@ async def test_a_change_made_between_sessions_is_dated_by_the_storys_last_scene(
 
 
 @pytest.mark.asyncio
+async def test_a_scene_with_no_clock_of_its_own_is_dated_by_the_storys_clock() -> None:
+    """DL-14: scenes the story loop opens carry no time; live, half the ended facts were undated."""
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"})
+    keeper = CanonKeeper()
+
+    async def call(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "mongodb_list_scenes":
+            return {"scenes": [{"scene_id": "s-3", "time_ref": None}]}
+        return await world.call(tool, args)
+
+    keeper.call_tool = call  # type: ignore[method-assign]
+    proposal = parse_world_change({**_link("Vera", "ALLIED_WITH", "Gremio", ended=True), "summary": "They break"})
+    assert proposal is not None
+    clock = datetime(1000, 1, 4, 9, 30, tzinfo=UTC)
+    universe, story = str(uuid4()), str(uuid4())
+    checkpoint = {"story_id": story, "universe_id": universe, "in_game_time": clock.isoformat()}
+    with patch(
+        "monitor_agents.loops.story_loop.StoryLoop.load_checkpoint_state", new=AsyncMock(return_value=checkpoint)
+    ):
+        await keeper._commit_world_change(
+            MagicMock(),
+            "p-3",
+            {**proposal, "universe_id": universe, "story_id": story},
+            None,
+            MagicMock(spec=CanonKeeperVerdict),
+        )
+    old = next(f for f in world.stored.values() if f["statement"] == "Vera and the guild are allies")
+    assert (old["properties"]["ended_in_scene"], old["properties"]["ended_at_world_time"]) == (
+        "s-3",
+        clock.isoformat(),
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_thing_given_away_is_no_longer_said_to_be_owned_by_the_giver() -> None:
     world = WorldWithFacts()
     await _commit_to(world, {**_link("Tomás Ferrán", "OWNS", "Medallón"), "summary": "Tomás owns the medallion"})

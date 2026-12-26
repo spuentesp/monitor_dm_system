@@ -3263,12 +3263,25 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     time_ref = time_ref or getattr(latest, "time_ref", None)
             except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _when_it_ended)
                 logger.warning("World change %s: the story's latest scene could not be read: %s", proposal.get("proposal_id"), exc)
+        if not time_ref and story_id and proposal.get("universe_id"):
+            time_ref = await self._story_clock(story_id, proposal["universe_id"])
         found = {"ended_at_world_time": time_ref, "ended_in_scene": scene_id}
         return {
             key: value.isoformat() if hasattr(value, "isoformat") else str(value)
             for key, value in found.items()
             if value
         }
+
+    async def _story_clock(self, story_id: Any, universe_id: Any) -> Any:
+        """The story's in-game time: scenes opened by the story loop carry none of their own."""
+        try:
+            from monitor_agents.loops.story_loop import StoryLoop, StoryState
+
+            values = await StoryLoop(story_id=UUID(str(story_id)), universe_id=UUID(str(universe_id))).load_checkpoint_state()
+            return StoryState.model_validate(values).in_game_time if values else None
+        except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _story_clock)
+            logger.warning("Story %s: its clock could not be read: %s", story_id, exc)
+            return None
 
     async def _supersede_facts_of(
         self,
