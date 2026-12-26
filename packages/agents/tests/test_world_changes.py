@@ -600,6 +600,27 @@ async def test_a_fact_about_an_alliance_that_ended_is_no_longer_current(as_text:
 
 
 @pytest.mark.asyncio
+async def test_an_ended_fact_says_when_and_in_which_scene_it_ended() -> None:
+    """DL-14: the history keeps the world's date and the scene, not only the proposal."""
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"})
+    keeper = CanonKeeper()
+    keeper.call_tool = world.call  # type: ignore[method-assign]
+    proposal = parse_world_change({**_link("Vera", "ALLIED_WITH", "Gremio", ended=True), "summary": "They break"})
+    assert proposal is not None
+    proposal["content"].update(evidence_refs=["turn:9", "scene:s-7"], time_ref="Day 12, dusk")
+    await keeper._commit_world_change(
+        MagicMock(), "p-1", {**proposal, "universe_id": "u"}, None, MagicMock(spec=CanonKeeperVerdict)
+    )
+    old = next(f for f in world.stored.values() if f["statement"] == "Vera and the guild are allies")
+    assert {k: old["properties"][k] for k in ("ended_by", "ended_in_scene", "ended_at_world_time")} == {
+        "ended_by": "p-1",
+        "ended_in_scene": "s-7",
+        "ended_at_world_time": "Day 12, dusk",
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_thing_given_away_is_no_longer_said_to_be_owned_by_the_giver() -> None:
     world = WorldWithFacts()
     await _commit_to(world, {**_link("Tomás Ferrán", "OWNS", "Medallón"), "summary": "Tomás owns the medallion"})

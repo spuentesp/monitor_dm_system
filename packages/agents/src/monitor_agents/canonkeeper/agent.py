@@ -3059,6 +3059,17 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             proposal_id,
             str(content.get("statement") or ""),
             (from_id or "", str(rel["type"]), to_id) if to_id and rel.get("type") else None,
+            when={
+                key: value
+                for key, value in {
+                    "ended_at_world_time": content.get("time_ref") or proposal.get("time_ref"),
+                    "ended_in_scene": next(
+                        (r.split(":", 1)[1] for r in content.get("evidence_refs") or [] if str(r).startswith("scene:")),
+                        proposal.get("scene_id"),
+                    ),
+                }.items()
+                if value
+            },
         )
 
         fact = await self.call_tool(
@@ -3239,6 +3250,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         proposal_id: str,
         change: str = "",
         relationship: tuple[str, str, str] | None = None,
+        when: dict[str, Any] | None = None,
     ) -> None:
         """Mark what a relationship change made untrue as no longer current (DL-14).
 
@@ -3282,7 +3294,8 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 ended = []
             retire.update({i: unkeyed[i] for i in ended if i in unkeyed})
         for fact_id, fact in retire.items():
-            props = {**dict(fact.get("properties") or {}), "ended_by": proposal_id}
+            # When it ended, in the world's time and in play: the history a GM reads back.
+            props = {**dict(fact.get("properties") or {}), **(when or {}), "ended_by": proposal_id}
             result = await self.call_tool(
                 "neo4j_update_fact", {"fact_id": fact_id, "params": {"status": "superseded", "properties": props}}
             )
