@@ -1459,12 +1459,17 @@ apply_fiction_preamble(IndividualsSignature)
 class IndividualsModule(dspy.Module):  # type: ignore[misc]
     """Tells a book's named individuals from its kinds (I-4)."""
 
+    _role = ModelRole.HEAVY
+
     def __init__(self) -> None:
         super().__init__()
         self.judge = dspy.Predict(IndividualsSignature)
 
     def forward(self, entities: str) -> Any:
-        return self.judge(entities=entities)
+        # The runner calls it in a thread with no model of its own: live, every
+        # book's pass failed with "No LM is loaded".
+        with dspy_context_for("analyzer", self._role):
+            return self.judge(entities=entities)
 
 
 class BatchedExtractionSignature(dspy.Signature):  # type: ignore[misc]

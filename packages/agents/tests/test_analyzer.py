@@ -1138,3 +1138,17 @@ async def test_when_individuals_cannot_be_told_every_entity_stays_a_template(mon
     entities = [ExtractedEntityArchetype(name="Odila Marn", entity_type="character")]
     assert [e.is_individual for e in await analyzer._mark_individuals(entities, uuid4())] == [False]
     assert warned == ["Individuals pass failed: TimeoutError"]
+
+
+def test_the_individuals_pass_loads_its_own_model() -> None:
+    """I-4: the runner gives it no model; live, it failed on every book."""
+    from unittest.mock import MagicMock, patch
+
+    from monitor_agents.analyzer.analyzer import IndividualsModule
+
+    module = IndividualsModule()
+    module.judge = MagicMock(return_value="verdict")
+    with patch("monitor_agents.analyzer.analyzer.dspy_context_for") as context:
+        assert module.forward(entities="Bruno | npc | the innkeeper") == "verdict"
+    context.assert_called_once()
+    assert context.call_args.args[0] == "analyzer"

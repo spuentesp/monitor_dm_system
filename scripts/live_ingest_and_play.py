@@ -231,7 +231,10 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
         run.upload("puerto.md", SETTING.format(port=port).encode(), title)
     job = _wait_for_job(run, title, timeout_s=1800)
     whole = (job.get("status"), job.get("failed_batches"), job.get("partial")) == ("completed", 0, False)
-    run.check("ingestion reads the whole document", whole, {k: job.get(k) for k in ("status", "failed_batches", "partial", "warnings")})
+    shown = {k: job.get(k) for k in ("status", "total_batches", "failed_batches", "partial", "warnings")}
+    run.check("ingestion reads the whole document", whole, shown)
+    if book:  # one batch would not test that a book is read in parts and put back together
+        run.check("the book is read in three batches or more", (job.get("total_batches") or 0) >= 3, shown)
     print(f"  note: ingestion took {time.time() - started:.0f} s", flush=True)
     packs = run.get("/api/ingest/packs")
     packs = packs if isinstance(packs, list) else packs.get("packs", [])
