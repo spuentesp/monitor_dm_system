@@ -258,6 +258,11 @@ class ExtractedEntityArchetype(BaseModel):
     tags: list[str] = Field(default_factory=list)
     entity_roles: list[str] = Field(default_factory=list)
     is_container: bool = False
+    is_individual: bool = Field(
+        default=False,
+        description="One named person, place, group or thing of this world, not a kind of them: "
+        "applied to a world, it is the entity itself rather than a template (I-4)",
+    )
     evidence_refs: list[ProfileEvidenceRef] = Field(
         default_factory=list,
         description="Source snippets/sections backing this entity — required for canon audit trail",

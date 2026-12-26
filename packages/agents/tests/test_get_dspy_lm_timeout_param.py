@@ -47,7 +47,21 @@ def test_get_dspy_lm_sets_timeout_not_request_timeout(monkeypatch):
     monkeypatch.setattr(dspy_runtime, "_resolve_client", _fake_resolve_client)
     monkeypatch.setenv("MONITOR_LLM_TIMEOUT", "77")
 
-    lm = dspy_runtime.get_dspy_lm("analyzer")
+    lm = dspy_runtime.get_dspy_lm("narrator")
 
     assert lm.kwargs.get("timeout") == 77
     assert "request_timeout" not in lm.kwargs
+
+
+def test_the_analyzer_waits_longer_for_a_book_batch(monkeypatch):
+    """I-1: a nine-section batch took over 120 s three times and the book came out empty."""
+
+    async def _fake_resolve_client(node_name, role=None):
+        return _FakeClient()
+
+    monkeypatch.setattr(dspy_runtime, "_resolve_client", _fake_resolve_client)
+    monkeypatch.setenv("MONITOR_LLM_TIMEOUT", "77")
+    monkeypatch.delenv("MONITOR_ANALYZER_LLM_TIMEOUT", raising=False)
+    assert dspy_runtime.get_dspy_lm("analyzer").kwargs.get("timeout") == 300
+    monkeypatch.setenv("MONITOR_ANALYZER_LLM_TIMEOUT", "450")
+    assert dspy_runtime.get_dspy_lm("analyzer").kwargs.get("timeout") == 450

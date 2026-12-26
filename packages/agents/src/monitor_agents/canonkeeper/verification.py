@@ -104,6 +104,41 @@ class OffscreenMoveModule(dspy.Module):  # type: ignore[misc]
         return {"impossible": impossible, "reason": str(result.reason or "").strip()}
 
 
+class EndedTieSignature(dspy.Signature):  # type: ignore[misc]
+    """Which of these facts does this change make no longer true now?
+
+    A fact that only tells what used to be (history, how it began, a past
+    event) stays true. A fact that says how things stand now, and the change
+    ends that, is no longer true: an alliance that broke, a thing now held by
+    someone else, a place someone no longer runs. When unsure, keep the fact.
+    """
+
+    change = dspy.InputField(desc="What just changed in the world.")
+    facts = dspy.InputField(desc="One fact per line, as '[id] statement'.")
+    no_longer_true: list[str] = dspy.OutputField(desc="The ids of the facts the change makes untrue now; [] if none.")
+
+
+class EndedTieModule(dspy.Module):  # type: ignore[misc]
+    """Retires facts in free text that an ended relationship falsified (DL-14).
+
+    Facts from a book or from play say a relationship in words, without the
+    key that ties a fact to its edge, so only a reader can tell they ended.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.judge = dspy.ChainOfThought(EndedTieSignature)
+
+    def forward(self, change: str, facts: str) -> list[str]:
+        from monitor_data.schemas.llm_config import ModelRole
+
+        from monitor_agents.dspy_runtime import dspy_context_for
+
+        with dspy_context_for("canonkeeper", ModelRole.HEAVY):
+            result = self.judge(change=change, facts=facts)
+        return [str(i).strip().strip("[]") for i in (result.no_longer_true or [])]
+
+
 class BatchContradictionSignature(dspy.Signature):  # type: ignore[misc]
     """Identify which candidate facts contradict the established canon context.
 

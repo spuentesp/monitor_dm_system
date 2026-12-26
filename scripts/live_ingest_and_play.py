@@ -156,6 +156,7 @@ PLANTED: dict[str, str | tuple[str, ...]] = {
 PLAY = [
     "Entro en la Posada del Ancla Rota y le pregunto al posadero qué moneda se usa aquí y cuánto cuesta una noche.",
     "Al anochecer, después de que suena la campana del Faro Negro, enciendo una hoguera en el muelle para calentarme.",
+
 ]
 CURRENCY = "¿Dice el texto que en el lugar se paga con escamas de cobre (o con escamas), y no con otra moneda?"
 CURFEW = (
@@ -198,7 +199,7 @@ def _wait_for_job(run: IngestRun, title: str, timeout_s: int) -> dict[str, Any]:
         match = [j for j in jobs if (j.get("source_title") or j.get("title") or "") == title]
         if match:
             last = match[0]
-            if last.get("status") in ("completed", "failed", "error", "cancelled"):
+            if last.get("status") in ("completed", "partial", "failed", "error", "cancelled"):
                 return last
         time.sleep(6)
     return last or {"status": "timeout"}
@@ -229,7 +230,8 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
     else:
         run.upload("puerto.md", SETTING.format(port=port).encode(), title)
     job = _wait_for_job(run, title, timeout_s=1800)
-    run.check("ingestion finishes", job.get("status") == "completed", job)
+    whole = (job.get("status"), job.get("failed_batches"), job.get("partial")) == ("completed", 0, False)
+    run.check("ingestion reads the whole document", whole, {k: job.get(k) for k in ("status", "failed_batches", "partial", "warnings")})
     print(f"  note: ingestion took {time.time() - started:.0f} s", flush=True)
     packs = run.get("/api/ingest/packs")
     packs = packs if isinstance(packs, list) else packs.get("packs", [])
@@ -260,6 +262,14 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
     knows_law, why = judge("¿Dice el texto que encender fuego tras el toque de campana está prohibido?", lore) if lore else (False, "")
     run.check("the world knows its curfew law", knows_law, why)
     run.check("nobody was duplicated", not run.duplicates(), run.duplicates())
+    levels = [r["c"] for r in run.rows("MATCH (a:Axiom {universe_id: $u}) RETURN a.canon_level AS c")]
+    run.check("the accepted laws are canon", levels and set(levels) == {"canon"}, levels)
+    individuals = {
+        r["n"]: r["a"]
+        for r in run.rows("MATCH (e:Entity {universe_id: $u}) RETURN e.name AS n, e.is_archetype AS a")
+        if _norm(r["n"]) in {_norm(n) for n in PLANTED}
+    }
+    run.check("the book's people, places and things are the world's own", individuals and not any(individuals.values()), individuals)
 
     print("3. play with the auto GM", flush=True)
     hero = run.post(
@@ -298,6 +308,27 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
         if "scene:" in str(r["f"].get("properties")) or "turn:" in str(r["f"].get("properties"))
     ]
     run.check("what happened in play is on record, with evidence", played, listed.get("scene_id"))
+
+    print("5. the GM's session changes the book's world", flush=True)
+    log = {"universe_id": run.universe, "story_id": listed.get("story_id")}
+    told = "Iria Vela le robó la Daga de Sal a Odila Marn y ahora la tiene ella."
+    for item in run.post("/api/gm/session-log/propose", {**log, "log_text": told})["items"]:
+        path = f"/api/canon-review/{item['proposal_id']}/accept"
+        run.post(path, reason="pasó en la mesa", override_reason="lo decide el GM")
+    counts = {name: len(rows) for name, rows in run.entities().items()}
+    twice = {name: n for name, n in counts.items() if n > 1 and _norm(name) in {_norm(p) for p in PLANTED}}
+    run.check("the book's people are not doubled by play", not twice, twice)
+    owners = [a for a, t, b in run.edges() if t == "OWNS" and _norm(b) == _norm("La Daga de Sal")]
+    run.check("the dagger is now Iria's", owners == ["Iria Vela"], owners)
+    carried = run.rows(
+        "MATCH (f:Fact {universe_id: $u}) WHERE f.statement CONTAINS 'Daga de Sal' AND f.authority = 'source' "
+        "RETURN f.statement AS s, f.status AS status"
+    )
+    still, why = judge(
+        "¿Alguna de estas frases marcadas 'active' afirma que Odila Marn tiene o lleva ahora la Daga de Sal?",
+        json.dumps(carried, ensure_ascii=False),
+    )
+    run.check("the book no longer says Odila carries it", carried and not still, (why, carried))
 
 
 def main() -> int:

@@ -304,7 +304,7 @@ def play(run: Run, judge: Any) -> None:
     ramiro = [(e["entity_type"], e.get("canon_level")) for e in run.entities().get("Ramiro Ostos", [])]
     run.check("an accepted prep NPC is in the world", ramiro == [("character", "canon")], (staged, ramiro))
     located = run.rows(
-        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.statement CONTAINS 'Plaza de Brezal' "
+        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.statement CONTAINS 'Tomás Ferrán está en' "
         "AND f.properties CONTAINS 'world_architect' RETURN f.id AS id, f.statement AS s"
     )
     died = run.rows(

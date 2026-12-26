@@ -506,6 +506,9 @@ def mongodb_apply_knowledge_pack(pack_id: UUID, params: ApplyKnowledgePackReques
                 "properties": payload_properties,
                 "entity_roles": entity.entity_roles,
                 "is_container": entity.is_container,
+                # A book's named people and places are the world's own, not
+                # templates: play finds them and changes them (I-4, DL-14).
+                "is_archetype": not entity.is_individual,
                 "source_ref": entity.source_ref,
                 "confidence": entity.confidence,
                 "tags": entity.tags,

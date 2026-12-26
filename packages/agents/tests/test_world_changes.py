@@ -632,3 +632,81 @@ async def test_the_checks_know_who_the_players_character_is() -> None:
     keeper.call_tool = call  # type: ignore[method-assign]
     stands = [f["statement"] for f in await keeper._world_now_facts(uuid4())]
     assert stands == ["Right now, Tomás is dead.", "Right now, Vera is the player's character."]
+
+
+def _book_fact(world: WorldWithFacts, statement: str, *ids: str) -> str:
+    """A fact as a book states it: about entities, with no relationship key."""
+    fact_id = str(uuid4())
+    world.stored[fact_id] = {"id": fact_id, "status": "active", "statement": statement, "entity_ids": list(ids)}
+    return fact_id
+
+
+def _judge_says(monkeypatch: pytest.MonkeyPatch, ended: list[str] | Exception) -> list[dict[str, str]]:
+    seen: list[dict[str, str]] = []
+
+    def forward(**kwargs: str) -> list[str]:
+        seen.append(kwargs)
+        if isinstance(ended, Exception):
+            raise ended
+        return ended
+
+    monkeypatch.setattr(
+        "monitor_agents.canonkeeper.verification.EndedTieModule", lambda: MagicMock(forward=forward)
+    )
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_books_fact_that_a_change_makes_untrue_is_no_longer_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DL-14: 'Tomás always carries the medallion' said so in words only, with no edge to end."""
+    world = WorldWithFacts()
+    carries = _book_fact(world, "Tomás always carries the medallion", "t", "m")
+    forged = _book_fact(world, "The medallion was forged in silver", "m")
+    seen = _judge_says(monkeypatch, [carries])
+
+    await _commit_to(world, {**_link("Vera", "OWNS", "Medallón"), "summary": "Vera takes the medallion"})
+
+    assert world.stored[carries]["status"] == "superseded"
+    assert world.stored[forged]["status"] == "active"  # history stays true
+    assert seen[0]["change"] == "Vera takes the medallion"
+    assert f"[{carries}] Tomás always carries the medallion" in seen[0]["facts"]
+    assert f"[{forged}]" in seen[0]["facts"]
+
+
+@pytest.mark.asyncio
+async def test_a_broken_alliance_asks_about_facts_naming_both_sides_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = WorldWithFacts()
+    allied = _book_fact(world, "Vera has fought beside the guild for years", "v", "r")
+    alone = _book_fact(world, "Vera was born in the port", "v")
+    seen = _judge_says(monkeypatch, [allied, alone])  # a judge naming an id it was not shown is ignored
+
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio", ended=True), "summary": "Vera breaks with them"})
+
+    assert world.stored[allied]["status"] == "superseded"
+    assert world.stored[alone]["status"] == "active"
+    assert alone not in seen[0]["facts"]
+
+
+@pytest.mark.asyncio
+async def test_an_unjudged_fact_stays_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = WorldWithFacts()
+    carries = _book_fact(world, "Tomás always carries the medallion", "t", "m")
+    _judge_says(monkeypatch, TimeoutError())
+    await _commit_to(world, {**_link("Vera", "OWNS", "Medallón"), "summary": "Vera takes the medallion"})
+    assert world.stored[carries]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_a_books_fact_is_linked_to_the_entities_it_names() -> None:
+    """A book's facts named their entities only by name, so nothing about the entities found them."""
+    world = WorldWithFacts()
+    keeper = CanonKeeper()
+    keeper.call_tool = world.call  # type: ignore[method-assign]
+    proposal = {
+        "proposal_type": "create_lore_fact",
+        "change_type": "fact",
+        "universe_id": str(uuid4()),
+        "payload": {"statement": "Vera owns the medallion", "entity_names": ["vera", "El Medallón", "Nadie"]},
+    }
+    await keeper._commit_fact(MagicMock(), str(uuid4()), proposal, None, MagicMock(spec=CanonKeeperVerdict))
+    assert world.facts[-1]["entity_ids"] == ["v", "m"]

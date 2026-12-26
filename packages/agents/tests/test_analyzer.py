@@ -1104,3 +1104,37 @@ def test_infer_relationships_orphan_rescue_pass():
     # The rescued relationship should be in the result.
     found_animalism = any(r.from_entity == "Animalism" and r.to_entity == "Brujah" for r in result)
     assert found_animalism, f"Orphan rescue should have produced Animalism → Brujah, got result: {result}"
+
+
+@pytest.mark.asyncio
+async def test_a_books_individuals_are_told_from_its_kinds(monkeypatch):
+    """I-4: named people and places are the world's own; kinds stay templates."""
+    analyzer = Analyzer()
+    monkeypatch.setattr(analyzer, "_update_job", lambda *_a, **_k: None)
+    asked = {}
+
+    async def _call(module, **kwargs):
+        asked.update(kwargs)
+        return SimpleNamespace(individuals=["odila marn", "Faro Negro"])
+
+    monkeypatch.setattr(analyzer, "_call_module", _call)
+    entities = [
+        ExtractedEntityArchetype(name="Odila Marn", entity_type="character", description="Captain of the guard."),
+        ExtractedEntityArchetype(name="Faro Negro", entity_type="location", description="A basalt tower."),
+        ExtractedEntityArchetype(name="Captain", entity_type="character", description="A rank."),
+        ExtractedEntityArchetype(name="Lighthouse", entity_type="location", is_container=True),
+    ]
+    marked = await analyzer._mark_individuals(entities, uuid4())
+    assert [e.is_individual for e in marked] == [True, True, False, False]
+    assert "Lighthouse" not in asked["entities"]
+
+
+@pytest.mark.asyncio
+async def test_when_individuals_cannot_be_told_every_entity_stays_a_template(monkeypatch):
+    analyzer = Analyzer()
+    warned = []
+    monkeypatch.setattr(analyzer, "_update_job", lambda *_a, **k: warned.extend(k.get("warnings") or []))
+    monkeypatch.setattr(analyzer, "_call_module", AsyncMock(side_effect=TimeoutError()))
+    entities = [ExtractedEntityArchetype(name="Odila Marn", entity_type="character")]
+    assert [e.is_individual for e in await analyzer._mark_individuals(entities, uuid4())] == [False]
+    assert warned == ["Individuals pass failed: TimeoutError"]

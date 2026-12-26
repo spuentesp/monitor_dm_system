@@ -267,6 +267,8 @@ class QuickWorldBuilder:
                 properties={"want": e["want"]} if e.get("want") else {},
                 tags=e.get("tags", []),
                 source_ref="quick-world",
+                # A quick world's people and places are its own, not templates (I-4).
+                is_individual=True,
             )
             for e in entities
         ]

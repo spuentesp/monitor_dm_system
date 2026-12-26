@@ -64,6 +64,7 @@ def mongo():
         patch.object(storage, "get_mongodb_client", return_value=client),
         patch.object(ingestion_jobs, "get_mongodb_client", return_value=client),
         patch.object(knowledge_packs, "get_mongodb_client", return_value=client),
+        patch("monitor_agents.book_decomposition.service.mongodb_document_owner", return_value=None),
     ):
         yield database
 

@@ -625,6 +625,11 @@ def get_dspy_lm(
     # kill it, so the only real protection is litellm's own client-side
     # (httpx) timeout actually being armed.
     _llm_timeout = int(os.environ.get("MONITOR_LLM_TIMEOUT", "120"))
+    if node_name == "analyzer":
+        # A book's extraction batch is long work in the background: on
+        # MiniMax-M4 one batch of nine short sections took over 120 s, three
+        # times, and the job finished with nothing extracted (I-1).
+        _llm_timeout = int(os.environ.get("MONITOR_ANALYZER_LLM_TIMEOUT", "300"))
     kwargs.setdefault("timeout", _llm_timeout)
     # Allow callers to raise the output-token cap for extraction-heavy modules.
     if max_tokens is not None:

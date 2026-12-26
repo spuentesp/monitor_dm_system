@@ -2404,6 +2404,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             )
             return
 
+        self.__dict__.pop("_named_entities", None)
         entity_name = payload.get("name", "")
         if self._is_placeholder_name(entity_name):
             logger.warning(
@@ -3053,7 +3054,12 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             # with whoever had it.
             ended_edges = await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
         # What said an ended relationship held is history now, not how things stand.
-        await self._supersede_facts_of(ended_edges, proposal_id)
+        await self._supersede_facts_of(
+            ended_edges,
+            proposal_id,
+            str(content.get("statement") or ""),
+            (from_id or "", str(rel["type"]), to_id) if to_id and rel.get("type") else None,
+        )
 
         fact = await self.call_tool(
             "neo4j_create_fact",
@@ -3211,30 +3217,76 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         ends = sorted((from_id, to_id)) if rel_type in self._SYMMETRIC else [from_id, to_id]
         return f"{ends[0]}|{rel_type}|{ends[1]}"
 
-    async def _supersede_facts_of(self, edge_keys: list[str], proposal_id: str) -> None:
-        """Mark the facts that said these relationships held as no longer current (DL-14).
-
-        They stay in the graph as history; the default reads skip them.
-        """
-        for key in dict.fromkeys(edge_keys):
-            entity_id = key.split("|", 1)[0]
+    async def _active_facts_of(self, entity_id: str) -> list[dict[str, Any]]:
+        """Every current fact about one entity, page by page."""
+        found: list[dict[str, Any]] = []
+        while True:
             raw = await self.call_tool(
-                "neo4j_list_facts", {"filters": {"entity_id": entity_id, "status": "active", "limit": 100}}
+                "neo4j_list_facts",
+                {"filters": {"entity_id": entity_id, "status": "active", "limit": 500, "offset": len(found)}},
             )
             if isinstance(raw, str):
                 with suppress(json.JSONDecodeError):
                     raw = json.loads(raw)
-            facts = raw if isinstance(raw, list) else (raw.get("facts") if isinstance(raw, dict) else None) or []
-            for fact in facts:
-                props = dict(fact.get("properties") or {})
-                if props.get("holds_relationship") != key:
+            page = raw if isinstance(raw, list) else (raw.get("facts") if isinstance(raw, dict) else None) or []
+            found += page
+            if len(page) < 500:
+                return found
+
+    async def _supersede_facts_of(
+        self,
+        edge_keys: list[str],
+        proposal_id: str,
+        change: str = "",
+        relationship: tuple[str, str, str] | None = None,
+    ) -> None:
+        """Mark what a relationship change made untrue as no longer current (DL-14).
+
+        A fact written with an ended edge's key goes with the edge. A fact that
+        says such a thing in words only (a book's, an architect's) is read by a
+        judge, given ``change``: the facts about both ends of each ended edge,
+        and for ``relationship`` (from, type, to), the facts about the end only
+        one can hold (whoever has a thing) or about both. They stay in the
+        graph as history; the default reads skip them.
+        """
+        retire: dict[str, dict[str, Any]] = {}
+        unkeyed: dict[str, dict[str, Any]] = {}
+        pairs: list[tuple[str, str | None]] = []
+        for key in dict.fromkeys(edge_keys):
+            one, _, other = key.split("|")
+            pairs.append((one, other))
+            for fact in await self._active_facts_of(one):
+                if (fact.get("properties") or {}).get("holds_relationship") == key:
+                    retire[str(fact["id"])] = fact
+        if relationship:
+            from_id, rel_type, to_id = relationship
+            end = EXCLUSIVE_END.get(rel_type)
+            pairs.append((to_id, None) if end == "to" else (from_id, None) if end == "from" else (from_id, to_id))
+        for subject, partner in dict.fromkeys(pairs):
+            if not subject:
+                continue
+            for fact in await self._active_facts_of(subject):
+                named = {str(i) for i in fact.get("entity_ids") or []}
+                if (fact.get("properties") or {}).get("holds_relationship") or (partner and partner not in named):
                     continue
-                props["ended_by"] = proposal_id
-                result = await self.call_tool(
-                    "neo4j_update_fact",
-                    {"fact_id": str(fact["id"]), "params": {"status": "superseded", "properties": props}},
-                )
-                self._check_tool_error(result, "neo4j_update_fact")
+                unkeyed[str(fact["id"])] = fact
+        unkeyed = {i: f for i, f in unkeyed.items() if i not in retire and f.get("statement")}
+        if unkeyed and change:
+            from monitor_agents.canonkeeper.verification import EndedTieModule
+
+            listing = "\n".join(f"[{i}] {f['statement']}" for i, f in unkeyed.items())
+            try:
+                ended = await asyncio.to_thread(EndedTieModule().forward, change=change, facts=listing)
+            except Exception as exc:  # noqa: BLE001  # reason: an unread fact stays current, as before (in _supersede_facts_of)
+                logger.warning("Facts a relationship change ended could not be judged: %s", exc)
+                ended = []
+            retire.update({i: unkeyed[i] for i in ended if i in unkeyed})
+        for fact_id, fact in retire.items():
+            props = {**dict(fact.get("properties") or {}), "ended_by": proposal_id}
+            result = await self.call_tool(
+                "neo4j_update_fact", {"fact_id": fact_id, "params": {"status": "superseded", "properties": props}}
+            )
+            self._check_tool_error(result, "neo4j_update_fact")
 
     async def _apply_relationship_change(
         self, from_id: str | None, rel_type: str, to_id: str, *, ended: bool, evidence: Any
@@ -3361,15 +3413,19 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not name or not name.strip():
             return None
         target = name.strip().lower()
-        result = await self.call_tool(
-            "neo4j_list_entities",
-            {"filters": {"universe_id": universe_id, "limit": 200}},
-        )
-        data = self._parse_tool_result(result)
-        for entity in data.get("entities", []):
-            if (entity.get("name") or "").strip().lower() == target:
-                return str(entity["id"])
-        return None
+        offset = 0
+        while True:  # every page: a book's world passes 200 entities
+            result = await self.call_tool(
+                "neo4j_list_entities",
+                {"filters": {"universe_id": universe_id, "limit": 1000, "offset": offset, "sort_order": "asc"}},
+            )
+            page = self._parse_tool_result(result).get("entities") or []
+            for entity in page:
+                if (entity.get("name") or "").strip().lower() == target:
+                    return str(entity["id"])
+            if len(page) < 1000:
+                return None
+            offset += 1000
 
     def _store_runtime_ref_on_proposal(
         self,
@@ -3798,6 +3854,18 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         fact_type = (
             raw_fact_type if raw_fact_type in _VALID_FACT_TYPES else _FACT_TYPE_ALIASES.get(raw_fact_type, "state")
         )
+        # The entities the fact names, so it is found with them: unlinked, a
+        # book's fact never ended with the relationship it stated (DL-14).
+        named = list(payload.get("entity_ids") or [])
+        names = [*(payload.get("entity_names") or []), *(payload.get("involved_entities") or [])]
+        if names and proposal.get("universe_id"):
+            # Read once for a batch of facts; any entity write clears it.
+            cache: dict[str, dict[str, dict[str, Any]]] = self.__dict__.setdefault("_named_entities", {})
+            universe = str(proposal["universe_id"])
+            if universe not in cache:
+                cache[universe] = await self._world_entities(universe)
+            known = cache[universe]
+            named += [known[k]["id"] for k in map(entity_key, names) if k in known]
         result_text = await self.call_tool(
             "neo4j_create_fact",
             {
@@ -3805,6 +3873,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "universe_id": proposal.get("universe_id") or "",
                     "statement": payload.get("statement") or (verdict_canon_properties or {}).get("statement", ""),
                     "fact_type": fact_type,
+                    "entity_ids": list(dict.fromkeys(str(i) for i in named)),
                     "canon_level": payload.get("canon_level", "proposed"),
                     "knowledge_scope": payload.get("knowledge_scope", "world"),
                     "confidence": payload.get("confidence", 0.8),
