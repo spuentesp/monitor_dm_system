@@ -13,6 +13,7 @@ import json
 from contextlib import suppress
 
 from monitor_data.schemas.knowledge_packs import KnowledgePackResponse, KnowledgePackStatus, KnowledgePackCreate
+from monitor_data.tenancy import acting_owner
 from monitor_data.schemas.universe import UniverseFilter
 from monitor_data.schemas.entities import EntityFilter
 from monitor_data.schemas.facts import AxiomFilter, FactFilter
@@ -484,6 +485,7 @@ class KnowledgePackService:
         new_pack = mongodb_create_knowledge_pack(
             KnowledgePackCreate(
                 name=final_name,
+                owner_id=first.owner_id or acting_owner(),
                 description=f"Merged from {len(packs)} packs: " + ", ".join(pack.name for pack in packs),
                 pack_type=first.pack_type,
                 status=KnowledgePackStatus.READY,

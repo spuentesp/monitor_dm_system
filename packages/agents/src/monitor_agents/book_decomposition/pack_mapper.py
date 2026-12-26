@@ -193,11 +193,13 @@ def build_pack(
     pack_type: KnowledgePackType,
     source_document_id: UUID,
     job_id: UUID,
+    owner_id: str | None = None,
 ) -> KnowledgePackCreate:
     """Create a pack that waits for review like any other, and never applies itself."""
     system = rules_system(name, mapped.rules) if mapped.rules else None
     return KnowledgePackCreate(
         pack_id=pack_id,
+        owner_id=owner_id,
         name=name[:200],
         pack_type=pack_type,
         status=KnowledgePackStatus.READY,

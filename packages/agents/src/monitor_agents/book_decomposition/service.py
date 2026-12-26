@@ -22,6 +22,7 @@ from monitor_data.tools.mongodb_tools.knowledge_packs import (
     mongodb_create_knowledge_pack,
     mongodb_get_knowledge_pack,
 )
+from monitor_data.tools.mongodb_tools.documents import mongodb_document_owner
 
 from monitor_agents.book_decomposition.calls import CallTally, tallying_extractor, tallying_graph, tallying_review
 from monitor_agents.book_decomposition.estimate import CallEstimate, estimate_calls
@@ -266,6 +267,8 @@ async def decompose_book(
                     pack_type=pack_type,
                     source_document_id=doc_id,
                     job_id=job_id,
+                    # The uploader owns the pack, or it is hidden from their list (I-1).
+                    owner_id=mongodb_document_owner(doc_id),
                 )
             )
     progress.claims_kept = len(review.claims)

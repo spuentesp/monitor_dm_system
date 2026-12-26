@@ -157,3 +157,19 @@ def test_pack_with_no_rules_has_no_game_system():
         mapped, pack_id=uuid4(), name="L", pack_type=KnowledgePackType.MISC, source_document_id=uuid4(), job_id=uuid4()
     )
     assert pack.game_system_data is None
+
+
+@pytest.mark.unit
+def test_the_uploader_owns_the_book_pack():
+    """I-1: a pack without an owner is hidden from its uploader's pack list."""
+    mapped = map_claims([_claim(AtomKind.AXIOM)], _book())
+    pack = build_pack(
+        mapped,
+        pack_id=uuid4(),
+        name="L",
+        pack_type=KnowledgePackType.MISC,
+        source_document_id=uuid4(),
+        job_id=uuid4(),
+        owner_id="owner-1",
+    )
+    assert pack.owner_id == "owner-1"
