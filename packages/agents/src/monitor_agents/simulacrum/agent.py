@@ -28,6 +28,9 @@ from monitor_agents.utils.world_now import describe_world
 
 logger = logging.getLogger(__name__)
 
+# Councils that run at once: each makes three model calls in its own thread.
+_COUNCILS_AT_ONCE = 4
+
 
 class SimulacrumAgent(BaseAgent):
     """
@@ -74,99 +77,108 @@ class SimulacrumAgent(BaseAgent):
         events_str = json.dumps(recent_high_impact_events, indent=2, default=str)
         time_str = current_time.isoformat()
 
-        def _run_council_sync() -> list[dict[str, Any]]:
+        def _council_for(agenda: dict[str, Any]) -> list[dict[str, Any]]:
+            """The council's moves for one agenda (opportunist, realist, reconciler)."""
             all_proposals: list[dict[str, Any]] = []
             with dspy_context_for("simulacrum", ModelRole.HEAVY):
-                # The 'agendas' variable from outer scope is a list of dicts from Neo4j
-                for agenda in agendas:
-                    agenda_id = agenda.get("id")
-                    agenda_title = agenda.get("title", "Unknown Agenda")
-                    owner_name = agenda.get("owner_name", "Unknown Faction")
+                agenda_id = agenda.get("id")
+                agenda_title = agenda.get("title", "Unknown Agenda")
+                owner_name = agenda.get("owner_name", "Unknown Faction")
 
-                    # Full context for the AI
-                    agenda_context = json.dumps(
-                        {
-                            "title": agenda_title,
-                            "description": agenda.get("description"),
-                            "type": agenda.get("agenda_type"),
-                            "current_segments": agenda.get("current_segments"),
-                            "total_segments": agenda.get("total_segments"),
-                        },
-                        default=str,
+                # Full context for the AI
+                agenda_context = json.dumps(
+                    {
+                        "title": agenda_title,
+                        "description": agenda.get("description"),
+                        "type": agenda.get("agenda_type"),
+                        "current_segments": agenda.get("current_segments"),
+                        "total_segments": agenda.get("total_segments"),
+                    },
+                    default=str,
+                )
+
+                try:
+                    # 1. Get Opportunist proposal
+                    opp_res = self._opportunist(
+                        current_time=time_str,
+                        high_impact_events=events_str,
+                        faction_name=owner_name,
+                        faction_agenda=agenda_context,
+                        world_state=world_state,
                     )
 
-                    try:
-                        # 1. Get Opportunist proposal
-                        opp_res = self._opportunist(
-                            current_time=time_str,
-                            high_impact_events=events_str,
-                            faction_name=owner_name,
-                            faction_agenda=agenda_context,
-                            world_state=world_state,
+                    # 2. Get Realist proposal
+                    real_res = self._realist(
+                        current_time=time_str,
+                        high_impact_events=events_str,
+                        faction_name=owner_name,
+                        faction_agenda=agenda_context,
+                        world_state=world_state,
+                    )
+
+                    # 3. Reconcile
+                    final_res = self._reconciler(
+                        faction_name=owner_name,
+                        world_state=world_state,
+                        opportunist_move=opp_res.proposed_move,
+                        realist_move=real_res.proposed_move,
+                        world_tone=world_tone,
+                    )
+
+                    # 4. Create specialized clock-advance proposal
+                    if final_res.clock_tick != 0:
+                        all_proposals.append(
+                            {
+                                "change_type": "mechanic",
+                                "proposal_type": "update_agenda_clock",
+                                "summary": f"{agenda_title}: {final_res.summary}",
+                                "content": {
+                                    "agenda_id": agenda_id,
+                                    "agenda_title": agenda_title,
+                                    "owner_name": owner_name,
+                                    "tick": final_res.clock_tick,
+                                    "move_details": final_res.final_decision,
+                                    "move_summary": final_res.summary,
+                                    "reasoning": f"Opp: {opp_res.reasoning} | Real: {real_res.reasoning}",
+                                },
+                                "magnitude": 5,
+                                "scope": "regional",
+                            }
                         )
 
-                        # 2. Get Realist proposal
-                        real_res = self._realist(
-                            current_time=time_str,
-                            high_impact_events=events_str,
-                            faction_name=owner_name,
-                            faction_agenda=agenda_context,
-                            world_state=world_state,
+                    # Also create a fact if the move has narrative impact
+                    if final_res.change_type == "create_fact":
+                        all_proposals.append(
+                            {
+                                "change_type": "create_fact",
+                                "summary": final_res.summary,
+                                "content": {
+                                    "owner_name": owner_name,
+                                    "move_details": final_res.final_decision,
+                                    "move_summary": final_res.summary,
+                                    "statement": f"Background move by {owner_name}: {final_res.final_decision}",
+                                    "confidence": 0.8,
+                                    "tags": ["simulacrum", "faction_move"],
+                                },
+                                "magnitude": 3,
+                                "scope": "regional",
+                            }
                         )
 
-                        # 3. Reconcile
-                        final_res = self._reconciler(
-                            faction_name=owner_name,
-                            world_state=world_state,
-                            opportunist_move=opp_res.proposed_move,
-                            realist_move=real_res.proposed_move,
-                            world_tone=world_tone,
-                        )
-
-                        # 4. Create specialized clock-advance proposal
-                        if final_res.clock_tick != 0:
-                            all_proposals.append(
-                                {
-                                    "change_type": "mechanic",
-                                    "proposal_type": "update_agenda_clock",
-                                    "summary": f"{agenda_title}: {final_res.summary}",
-                                    "content": {
-                                        "agenda_id": agenda_id,
-                                        "agenda_title": agenda_title,
-                                        "owner_name": owner_name,
-                                        "tick": final_res.clock_tick,
-                                        "move_details": final_res.final_decision,
-                                        "move_summary": final_res.summary,
-                                        "reasoning": f"Opp: {opp_res.reasoning} | Real: {real_res.reasoning}",
-                                    },
-                                    "magnitude": 5,
-                                    "scope": "regional",
-                                }
-                            )
-
-                        # Also create a fact if the move has narrative impact
-                        if final_res.change_type == "create_fact":
-                            all_proposals.append(
-                                {
-                                    "change_type": "create_fact",
-                                    "summary": final_res.summary,
-                                    "content": {
-                                        "owner_name": owner_name,
-                                        "move_details": final_res.final_decision,
-                                        "move_summary": final_res.summary,
-                                        "statement": f"Background move by {owner_name}: {final_res.final_decision}",
-                                        "confidence": 0.8,
-                                        "tags": ["simulacrum", "faction_move"],
-                                    },
-                                    "magnitude": 3,
-                                    "scope": "regional",
-                                }
-                            )
-
-                    except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _run_council_sync)
-                        logger.error(f"Simulacrum Council failed for agenda {agenda_title}: {exc}")
-                        continue
+                except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _council_for)
+                    logger.error(f"Simulacrum Council failed for agenda {agenda_title}: {exc}")
 
             return all_proposals
 
-        return await anyio.to_thread.run_sync(_run_council_sync)
+        # Agendas do not depend on each other: their councils run side by side,
+        # a few at a time, and their moves keep the order of the agendas (M-36).
+        limiter = anyio.CapacityLimiter(_COUNCILS_AT_ONCE)
+        results: list[list[dict[str, Any]]] = [[] for _ in agendas]
+
+        async def _run(index: int, agenda: dict[str, Any]) -> None:
+            results[index] = await anyio.to_thread.run_sync(_council_for, agenda, limiter=limiter)
+
+        async with anyio.create_task_group() as group:
+            for index, agenda in enumerate(agendas):
+                group.start_soon(_run, index, agenda)
+        return [proposal for moves in results for proposal in moves]

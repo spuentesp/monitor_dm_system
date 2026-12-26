@@ -6,12 +6,14 @@ Extracted from chat.py to isolate turn execution from the HTTP/WebSocket router.
 
 from __future__ import annotations
 
-import anyio
 import asyncio
 import logging
+import time
 import uuid
 from collections import OrderedDict
 from typing import Any
+
+import anyio
 
 from monitor_data.usage import QuotaExceededError
 
@@ -678,6 +680,8 @@ async def run_end_scene(
     narrative = ""
     metadata: dict[str, Any] = {"type": "end_scene", "phase": "active_play"}
 
+    started = time.monotonic()
+    timings: dict[str, float] = {}
     try:
         if loop_instance is not None:
             if was_cached or _DB_READERS_AVAILABLE:
@@ -689,6 +693,8 @@ async def run_end_scene(
                     narrative = "Scene ended. All pending changes have been evaluated and committed."
                 except Exception as exc:  # noqa: BLE001  # reason: hermetic no-DB unit tests lack a Mongo checkpointer socket
                     logger.debug("Skipping uncached SceneLoop.finalize() in no-DB mode: %s", exc)
+
+        timings["canonize_s"] = round(time.monotonic() - started, 1)
 
         # Mark scene as finalizing in MongoDB
         if _DB_READERS_AVAILABLE:
@@ -713,13 +719,19 @@ async def run_end_scene(
                 owner_id=session.get("owner_id"),
             )
             outcome = {"total_minutes_passed": 60}  # default 1-hour scene
-            story_result = await story_loop.complete_current_scene(
-                scene_id=uuid.UUID(scene_id),
-                outcome=outcome,
+            # The recap reads only the messages: it is written while the world
+            # moves, not after (M-36). Both are model calls.
+            story_result, summary = await asyncio.gather(
+                story_loop.complete_current_scene(
+                    scene_id=uuid.UUID(scene_id),
+                    outcome=outcome,
+                ),
+                _generate_scene_summary(session_id, messages),
             )
 
-            # Generate summary and mark scene as completed
-            summary = await _generate_scene_summary(session_id, messages)
+            timings["world_and_recap_s"] = round(time.monotonic() - started - timings["canonize_s"], 1)
+
+            # Mark scene as completed
             # Task 7: persist the recap so the next scene's opening can render it.
             session["last_scene_summary"] = summary
             if _DB_READERS_AVAILABLE:
@@ -766,6 +778,8 @@ async def run_end_scene(
                 metadata["scene_loop_reset"] = True
 
             db_save_session(session)
+        # Where the wait goes when a scene ends (M-36).
+        logger.info("run_end_scene timings (session=%s): %s total=%.1fs", session_id, timings, time.monotonic() - started)
     except Exception as exc:
         logger.exception("run_end_scene failed (session=%s): %s", session_id, exc)
         return (
