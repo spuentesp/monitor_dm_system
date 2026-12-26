@@ -1004,7 +1004,12 @@ async def _world_now(universe_id: Any) -> str:
     world = describe_world(rows)
     if not world:
         return ""
-    return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): {world}"
+    return (
+        f"{WORLD_NOW} (exact names and current state; being listed does not mean being present; this is how "
+        "things stand now, over anything said before: a character marked dead is dead, cannot be met or spoken "
+        "with, and anyone asked after them says so plainly): "
+        f"{world}"
+    )
 
 
 async def _world_laws(universe_id: Any) -> str:

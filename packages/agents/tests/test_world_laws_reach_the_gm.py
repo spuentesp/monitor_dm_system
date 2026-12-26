@@ -8,6 +8,7 @@ laws are axioms that a knowledge search did not find.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -67,3 +68,18 @@ async def test_the_laws_are_not_repeated_turn_after_turn() -> None:
 
     laws = [f for f in result["established_facts"] if f.startswith(WORLD_LAWS)]
     assert len(laws) == 1 and CURFEW in laws[0]
+
+
+@pytest.mark.asyncio
+async def test_the_world_now_line_says_the_dead_cannot_be_met() -> None:
+    """A GM asked where to find a dead man said he "takes no visitors today" (P-8, DL-14)."""
+    from monitor_agents.loops import scene_loop
+
+    async def rows(_fn: Any, _uid: Any) -> list[dict[str, Any]]:
+        return [{"name": "Tomás Ferrán", "entity_type": "character", "state_tags": ["dead"]}]
+
+    with patch("monitor_agents.utils.db_readers.run_sync_read", rows):
+        line = await scene_loop._world_now(uuid4())
+    assert line.startswith(scene_loop.WORLD_NOW)
+    assert "Tomás Ferrán (character; dead)" in line
+    assert "a character marked dead is dead, cannot be met or spoken with" in line
