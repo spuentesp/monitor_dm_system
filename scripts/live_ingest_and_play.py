@@ -3,7 +3,8 @@
 
 Drives a running backend, with its real models, through the whole path:
 
-1. Upload a short setting document (Markdown, in Spanish) and wait for ingestion.
+1. Upload a short setting document (Markdown, in Spanish; or with ``--book``, the
+   same setting as a nine-page PDF) and wait for ingestion.
 2. Apply the resulting Knowledge Pack to a new world, accept its proposals and
    commit them, then read the world in the graph.
 3. Add a player character and play a scene with the auto GM in that world.
@@ -64,6 +65,86 @@ la mano derecha por orden de la Hermandad del Faro.
 - La Daga de Sal: daga ceremonial que lleva siempre la capitana Odila Marn.
 """
 
+# The same setting as a short book: one chapter a page, with what the checks look
+# for spread far apart, so a book is read whole and not only its first pages.
+BOOK = [
+    (
+        "Capítulo 1. Puerto {port}",
+        "Puerto {port} es una ciudad portuaria construida sobre acantilados de basalto negro, en un mundo de fantasía "
+        "sobria. Sus casas se cuelgan de la roca como nidos de gaviota y las escaleras talladas bajan hasta el agua. "
+        "La niebla sube cada mañana desde el mar y no se levanta hasta el mediodía. Los marineros dicen que la ciudad "
+        "huele a sal, a brea y a pescado secado al sol. Nadie recuerda quién talló las primeras escaleras.",
+    ),
+    (
+        "Capítulo 2. Monedas y mercados",
+        "La moneda de Puerto {port} son las escamas de cobre. Una noche en una posada cuesta tres escamas de cobre, y "
+        "un pescado fresco, media escama. Los forasteros que llegan con plata extranjera deben cambiarla en el Mercado "
+        "de Redes, donde los cambistas pesan cada moneda en balanzas de hueso. El Mercado de Redes ocupa la explanada "
+        "baja junto a los almacenes, y abre antes del alba.",
+    ),
+    (
+        "Capítulo 3. El mar y sus bestias",
+        "Las aguas frente al puerto son frías y profundas. En invierno aparecen las anguilas de bruma, largas como un "
+        "bote, que rompen redes pero no atacan a las personas. Los pescadores las espantan golpeando los remos contra "
+        "el casco. Más allá de la bocana se alza la Isla de los Grajos, un peñasco sin agua dulce donde anidan miles "
+        "de aves negras.",
+    ),
+    (
+        "Capítulo 4. Gente del puerto",
+        "Tomasa Quiroga es la pescadora más vieja del puerto y conoce cada corriente de la bocana. Vende su pesca en el "
+        "Mercado de Redes y se niega a cambiar plata extranjera. Los niños del puerto la siguen para escuchar sus "
+        "historias sobre la Isla de los Grajos. Ella asegura haber visto una anguila de bruma tan grande como una "
+        "galera.",
+    ),
+    (
+        "Capítulo 5. El muelle",
+        "La Posada del Ancla Rota es una posada junto al muelle, regentada por Bruno Salvat. Bruno Salvat es chismoso y "
+        "cobarde: sabe todo lo que pasa en el puerto y lo cuenta a cualquiera que pague una ronda, pero se esconde en "
+        "la bodega al primer grito. La posada tiene seis cuartos, una chimenea de piedra y un ancla partida clavada "
+        "sobre la puerta.",
+    ),
+    (
+        "Capítulo 6. El Faro Negro",
+        "El Faro Negro es una torre de basalto en la punta del acantilado. Su campana marca el toque de queda al "
+        "anochecer. Desde lo alto se ven las luces de la Isla de los Grajos en las noches claras. Los guardianes del "
+        "faro suben trescientos escalones cada tarde para encender la lámpara de aceite de ballena.",
+    ),
+    (
+        "Capítulo 7. La Hermandad del Faro",
+        "La Hermandad del Faro es la guardia que vigila el puerto y castiga a quien enciende fuego de noche. Su "
+        "capitana es Odila Marn, severa e incorruptible. Está prohibido encender fuego al aire libre después del toque "
+        "de la campana del Faro Negro: quien lo hace pierde la mano derecha por orden de la Hermandad del Faro. La "
+        "ley nació tras el gran incendio que quemó la mitad del puerto hace cien años.",
+    ),
+    (
+        "Capítulo 8. Creencias",
+        "En este mundo los muertos no regresan: no existe magia que resucite. Los del puerto entregan a sus muertos al "
+        "mar en barcas de junco, con una escama de cobre bajo la lengua para pagar la travesía. Nadie habla de los "
+        "ahogados después del anochecer, por respeto.",
+    ),
+    (
+        "Capítulo 9. La Daga de Sal",
+        "La Daga de Sal es una daga ceremonial que lleva siempre la capitana Odila Marn. Se dice que su hoja fue "
+        "forjada con hierro templado en agua del mar, y que solo la capitana de la Hermandad del Faro puede llevarla. "
+        "Cuando Odila Marn la desenvaina en público, es que alguien ha roto la ley del fuego.",
+    ),
+]
+
+
+def _book_pdf(port: str) -> bytes:
+    """The book as a PDF, one chapter a page."""
+    import fitz  # PyMuPDF, already used by ingestion
+
+    document = fitz.open()
+    for heading, body in BOOK:
+        page = document.new_page()
+        page.insert_textbox(fitz.Rect(56, 56, 540, 110), heading.format(port=port), fontsize=16)
+        page.insert_textbox(fitz.Rect(56, 120, 540, 780), body.format(port=port), fontsize=11)
+    data: bytes = document.tobytes()
+    document.close()
+    return data
+
+
 PLANTED = {
     "El Faro Negro": "location",
     "La Posada del Ancla Rota": "location",
@@ -95,11 +176,12 @@ class IngestRun(Run):
             raise RuntimeError(f"GET {path}: {response.status_code} {response.text[:400]}")
         return response.json()
 
-    def upload(self, filename: str, text: str, title: str) -> Any:
+    def upload(self, filename: str, content: bytes, title: str) -> Any:
         token = self.client.cookies.get("monitor_csrf", "")
+        kind = "application/pdf" if filename.endswith(".pdf") else "text/markdown"
         response = self.client.post(
             "/api/ingest/sources/upload",
-            files={"file": (filename, text.encode(), "text/markdown")},
+            files={"file": (filename, content, kind)},
             data={"scan_type": "full", "ingest_now": "true", "title": title},
             headers={"X-CSRF-Token": token},
         )
@@ -136,13 +218,16 @@ def _accept_all(run: IngestRun, pack_id: str) -> int:
         accepted += result["accepted"]
 
 
-def play(run: IngestRun, judge: Any) -> None:
+def play(run: IngestRun, judge: Any, book: bool = False) -> None:
     port = random.choice(["Ceniza", "Basalto", "Marea", "Grajo"]) + " " + random.choice("BCDFGLMNRT") + random.choice("aeiou")
     title = f"Puerto {port}"
 
-    print("1. ingest the setting", flush=True)
+    print(f"1. ingest the setting ({'a PDF book' if book else 'a Markdown page'})", flush=True)
     started = time.time()
-    run.upload("puerto.md", SETTING.format(port=port), title)
+    if book:
+        run.upload("puerto.pdf", _book_pdf(port), title)
+    else:
+        run.upload("puerto.md", SETTING.format(port=port).encode(), title)
     job = _wait_for_job(run, title, timeout_s=1800)
     run.check("ingestion finishes", job.get("status") == "completed", job)
     print(f"  note: ingestion took {time.time() - started:.0f} s", flush=True)
@@ -216,6 +301,7 @@ def main() -> int:
     parser.add_argument("--api", default=os.environ.get("MONITOR_API", "http://127.0.0.1:8000"))
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--out", type=Path, default=None, help="folder for the transcripts")
+    parser.add_argument("--book", action="store_true", help="ingest the setting as a multi-page PDF book")
     args = parser.parse_args()
     login, password = os.environ["MONITOR_LOGIN"], os.environ["MONITOR_PASSWORD"]
 
@@ -226,7 +312,7 @@ def main() -> int:
             print(f"\n=== run {number}/{args.runs}", flush=True)
             run = IngestRun(args.api, login, password)
             try:
-                play(run, lambda question, text: runner.run(_judge(question, text)))
+                play(run, lambda question, text: runner.run(_judge(question, text)), book=args.book)
             except Exception as exc:  # noqa: BLE001  # reason: one broken run must not hide the others
                 crashed += 1
                 print(f"  CRASH {type(exc).__name__}: {exc}", flush=True)
