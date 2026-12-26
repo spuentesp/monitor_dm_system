@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -40,6 +41,7 @@ class CardDraftSignature(dspy.Signature):  # type: ignore[misc]
     existing_description: str = dspy.InputField(desc="Any description the user already wrote (may be empty)")
     existing_personality: str = dspy.InputField(desc="Any personality notes already written (may be empty)")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     name: str = dspy.OutputField(desc="The character's name (1-4 words)")
     description: str = dspy.OutputField(desc="2-4 sentence description: who they are, appearance, situation")
     personality: str = dspy.OutputField(desc="2-4 sentence personality: temperament, manner, how they treat strangers")
@@ -68,6 +70,7 @@ class CardDrafter(dspy.Module):  # type: ignore[misc]
     ) -> dict[str, str]:
         with dspy_context_for("card_draft", role or ModelRole.STANDARD):
             pred = self.draft(
+                language=language_for(),
                 concept=concept or "",
                 given_name=given_name or "",
                 existing_description=existing_description or "",

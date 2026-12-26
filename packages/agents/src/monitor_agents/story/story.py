@@ -13,7 +13,7 @@ from __future__ import annotations
 import dspy
 
 from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
-from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -26,6 +26,7 @@ class StoryPlannerSignature(dspy.Signature):  # type: ignore[misc]
     active_threads = dspy.InputField()
     recent_scenes = dspy.InputField()
     world_moves = dspy.InputField(desc="What the world did between scenes (NPC agenda moves).")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     next_scene_type = dspy.OutputField(desc="e.g., combat, social, exploration, downtime")
     plot_hook = dspy.OutputField(desc="A one-sentence hook for the next scene.")
 
@@ -45,6 +46,7 @@ class StoryPlannerModule(dspy.Module):  # type: ignore[misc]
         world_moves: str = "None",
     ) -> dict[str, str]:
         result = self.plan(
+            language=language_for(),
             arc_label=arc_label,
             active_threads=active_threads,
             recent_scenes=recent_scenes,
@@ -119,6 +121,7 @@ class StoryArcSignature(dspy.Signature):  # type: ignore[misc]
     scene_budget: str = dspy.InputField(desc="The upper bound on scenes for this story.")
     agenda_moves: str = dspy.InputField(desc="What the world did between scenes.")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     arc_phase: str = dspy.OutputField(desc="One of: rising_action, climax, falling_action, resolution, new_thread.")
     tension: float = dspy.OutputField(desc="Narrative tension from 0.0 (calm) to 1.0 (peak).")
     advanced_threads: str = dspy.OutputField(desc="JSON list of thread names that moved forward in this scene.")
@@ -149,6 +152,7 @@ class StoryArcModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("story_arc", role or ModelRole.STANDARD):
             return self.judge(
+                language=language_for(),
                 ledger=ledger,
                 plot_threads=plot_threads,
                 current_phase=current_phase,
@@ -217,6 +221,7 @@ class StoryXpAwardSignature(dspy.Signature):  # type: ignore[misc]
     ledger_entry: str = dspy.InputField(
         desc="The scene's ledger entry: summary, state changes, open questions, in-game start/end times, arc phase."
     )
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     xp_award: int = dspy.OutputField(desc="Experience the scene is worth: a whole number between 1 and 10.")
     reason: str = dspy.OutputField(desc="One line: why the scene is worth that much.")
 
@@ -231,4 +236,4 @@ class StoryXpAwardModule(dspy.Module):  # type: ignore[misc]
     def forward(self, ledger_entry: str, role: ModelRole | None = None) -> dspy.Prediction:
         # LIGHT role: one bounded judgment over one entry.
         with dspy_context_for("story_xp_award", role or ModelRole.LIGHT):
-            return self.judge(ledger_entry=ledger_entry)
+            return self.judge(language=language_for(), ledger_entry=ledger_entry)

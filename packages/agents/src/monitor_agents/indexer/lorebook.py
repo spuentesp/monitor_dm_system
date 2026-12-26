@@ -18,6 +18,7 @@ import json
 import re
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.lorebook import LorebookEntryDraft
 
 from monitor_agents.book_prompts import apply_fiction_preamble
@@ -68,6 +69,7 @@ class LorebookIngestionSignature(dspy.Signature):  # type: ignore[misc]
         desc="Comma-separated tags hint for scene-aware filtering.",
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     entry: str = dspy.OutputField(
         desc=(
             "A JSON object with fields: "
@@ -156,6 +158,7 @@ class LorebookIngestionModule(dspy.Module):  # type: ignore[misc]
         tags_str = ", ".join(tags or [])
 
         result = self._propose(
+            language=language_for(),
             chunk=chunk,
             existing_keywords=existing_str,
             tags_str=tags_str,

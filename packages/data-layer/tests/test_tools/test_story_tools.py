@@ -260,6 +260,28 @@ def test_update_story_title(
 
 
 @patch("monitor_data.tools.neo4j_tools.stories.get_neo4j_client")
+def test_update_story_start_time(
+    mock_get_client: Mock,
+    mock_neo4j_client: Mock,
+    story_data: dict[str, Any],
+):
+    """DL-14: the story's in-universe start is kept once its clock is known."""
+    mock_get_client.return_value = mock_neo4j_client
+    mock_neo4j_client.execute_read.side_effect = [
+        [{"s": story_data}],
+        [{"s": story_data, "scene_count": 0, "pc_ids": []}],
+    ]
+    mock_neo4j_client.execute_write.return_value = [{"s": story_data}]
+
+    start = datetime(1327, 3, 20, 9, 0)
+    neo4j_update_story(UUID(story_data["id"]), StoryUpdate(start_time_ref=start))
+
+    query, params = mock_neo4j_client.execute_write.call_args.args
+    assert "s.start_time_ref = datetime($start_time_ref)" in query
+    assert params["start_time_ref"] == start.isoformat()
+
+
+@patch("monitor_data.tools.neo4j_tools.stories.get_neo4j_client")
 def test_update_story_status(
     mock_get_client: Mock,
     mock_neo4j_client: Mock,

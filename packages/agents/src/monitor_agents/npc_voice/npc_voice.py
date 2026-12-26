@@ -19,6 +19,7 @@ NarratorModule — no separate DSPy module needed here.
 """
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -95,6 +96,7 @@ class NPCDirectVoiceSignature(dspy.Signature):  # type: ignore[misc]
     )
 
     # ── Outputs ─────────────────────────────────────────────────────────────
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     npc_response: str = dspy.OutputField(
         desc=(
             "The NPC's direct response — their words and brief action beats only. "
@@ -151,6 +153,7 @@ class NPCActorSignature(dspy.Signature):  # type: ignore[misc]
     gm_question: str = dspy.InputField(desc="The GM's question or prompt addressed to the actor")
 
     # ── Outputs ─────────────────────────────────────────────────────────────
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     actor_response: str = dspy.OutputField(
         desc=(
             "Actor's reflective response about their character. "
@@ -239,6 +242,7 @@ class NPCDirectVoiceModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("npc_voice", ModelRole.LIGHT):
             return self.speak(
+                language=language_for(),
                 npc_name=npc_name,
                 npc_role=npc_role,
                 personality_summary=personality_summary,
@@ -278,6 +282,7 @@ class NPCActorModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("npc_actor", ModelRole.LIGHT):
             return self.reflect(
+                language=language_for(),
                 npc_name=npc_name,
                 full_profile=full_profile,
                 story_context=story_context,

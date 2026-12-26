@@ -3278,10 +3278,36 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             from monitor_agents.loops.story_loop import StoryLoop, StoryState
 
             values = await StoryLoop(story_id=UUID(str(story_id)), universe_id=UUID(str(universe_id))).load_checkpoint_state()
-            return StoryState.model_validate(values).known_time if values else None
+            known = StoryState.model_validate(values).known_time if values else None
+            if known is not None:
+                return known
+            return await self._start_the_story_clock(story_id, universe_id)
         except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _story_clock)
             logger.warning("Story %s: its clock could not be read: %s", story_id, exc)
             return None
+
+    async def _start_the_story_clock(self, story_id: Any, universe_id: Any) -> Any:
+        """The story's start time, kept as its own, for a change made before its first scene ended.
+
+        The clock is seeded when the first scene ends; what ended during that
+        scene was left undated (DL-14). The start time is worked out the same
+        way and written as the story's ``start_time_ref``, which the seeding
+        reads first, so the story's clock starts there too.
+        """
+        from monitor_agents.agent_factory import get_agent_factory
+
+        start, source = await get_agent_factory().create_story_agent().seed_in_game_time(
+            UUID(str(universe_id)), UUID(str(story_id))
+        )
+        if source == "fallback":
+            return None  # no real date to keep
+        if source != "story":
+            result = await self.call_tool(
+                "neo4j_update_story",
+                {"story_id": str(story_id), "params": {"start_time_ref": start.isoformat()}},
+            )
+            self._check_tool_error(result, "neo4j_update_story")
+        return start
 
     async def _supersede_facts_of(
         self,

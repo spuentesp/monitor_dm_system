@@ -21,6 +21,7 @@ import logging
 from typing import Any
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -48,6 +49,7 @@ class NPCProfileGenSignature(dspy.Signature):  # type: ignore[misc]
     personality: str = dspy.InputField(desc="Personality notes (may be empty)")
     gm_notes: str = dspy.InputField(desc="Author/GM notes — hidden intent, secrets (may be empty)")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     profile_json: str = dspy.OutputField(
         desc=(
             "A single JSON object (no prose) with keys: "
@@ -153,6 +155,7 @@ class NPCProfileGenerator(dspy.Module):  # type: ignore[misc]
     ) -> dict[str, Any]:
         with dspy_context_for("npc_profile_gen", role or ModelRole.STANDARD):
             prediction = self.generate(
+                language=language_for(),
                 name=name,
                 description=description or "",
                 personality=personality or "",

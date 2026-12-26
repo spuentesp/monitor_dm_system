@@ -699,6 +699,45 @@ async def test_a_scene_with_no_clock_of_its_own_is_dated_by_the_storys_clock() -
 
 
 @pytest.mark.asyncio
+async def test_a_change_in_the_first_scene_starts_the_storys_clock_and_is_dated_by_it() -> None:
+    """DL-14: the clock was seeded only when scene 1 ended, so what ended in it had no date."""
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"})
+    keeper = CanonKeeper()
+    kept: list[dict[str, Any]] = []
+
+    async def call(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "mongodb_list_scenes":
+            return {"scenes": [{"scene_id": "s-1", "time_ref": None}]}
+        if tool == "neo4j_update_story":
+            kept.append(args)
+            return {"id": args["story_id"]}
+        return await world.call(tool, args)
+
+    keeper.call_tool = call  # type: ignore[method-assign]
+    proposal = parse_world_change({**_link("Vera", "ALLIED_WITH", "Gremio", ended=True), "summary": "They break"})
+    assert proposal is not None
+    start = datetime(1327, 3, 20, 9, 0, tzinfo=UTC)
+    universe, story = str(uuid4()), str(uuid4())
+    story_agent = MagicMock(seed_in_game_time=AsyncMock(return_value=(start, "world_seed")))
+    with (
+        patch("monitor_agents.loops.story_loop.StoryLoop.load_checkpoint_state", new=AsyncMock(return_value={})),
+        patch("monitor_agents.agent_factory.get_agent_factory", return_value=MagicMock(create_story_agent=lambda: story_agent)),
+    ):
+        await keeper._commit_world_change(
+            MagicMock(),
+            "p-1",
+            {**proposal, "universe_id": universe, "story_id": story},
+            None,
+            MagicMock(spec=CanonKeeperVerdict),
+        )
+    old = next(f for f in world.stored.values() if f["statement"] == "Vera and the guild are allies")
+    assert (old["properties"]["ended_in_scene"], old["properties"]["ended_at_world_time"]) == ("s-1", start.isoformat())
+    # Kept as the story's own start, which the story loop's clock reads first.
+    assert kept == [{"story_id": story, "params": {"start_time_ref": start.isoformat()}}]
+
+
+@pytest.mark.asyncio
 async def test_a_thing_given_away_is_no_longer_said_to_be_owned_by_the_giver() -> None:
     world = WorldWithFacts()
     await _commit_to(world, {**_link("Tomás Ferrán", "OWNS", "Medallón"), "summary": "Tomás owns the medallion"})

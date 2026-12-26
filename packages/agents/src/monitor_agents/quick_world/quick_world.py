@@ -16,6 +16,7 @@ IMPORTS FROM: dspy, monitor_agents.dspy_runtime
 from __future__ import annotations
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -48,6 +49,7 @@ class QuickWorldSignature(dspy.Signature):  # type: ignore[misc]
     )
     tone: str = dspy.InputField(desc="Narrative tone, e.g. 'grim', 'heroic', 'mysterious'. May be empty.")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     world_name: str = dspy.OutputField(desc="A short, evocative name for the world/setting.")
     world_description: str = dspy.OutputField(desc="2-4 sentences establishing the setting's premise and feel.")
     axiom: str = dspy.OutputField(desc="One load-bearing world truth (a single sentence).")
@@ -81,4 +83,4 @@ class QuickWorldModule(dspy.Module):  # type: ignore[misc]
     def forward(self, seed: str, genre: str = "", tone: str = "") -> dspy.Prediction:
         # STANDARD role: this is a creative generation, worth a capable model.
         with dspy_context_for("quick_world", ModelRole.STANDARD):
-            return self.generate(seed=seed, genre=genre, tone=tone)
+            return self.generate(language=language_for(), seed=seed, genre=genre, tone=tone)

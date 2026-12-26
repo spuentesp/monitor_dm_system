@@ -23,7 +23,7 @@ from monitor_data.schemas.llm_config import ModelRole
 from monitor_agents.canonkeeper.world_changes import RELATIONSHIPS_DESC, STATE_TAGS_DESC
 from monitor_agents.dspy_runtime import dspy_context_for
 from monitor_agents.utils.language_rule import LANGUAGE_RULE
-from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN, language_for
 
 # =============================================================================
 # SIGNATURES
@@ -165,6 +165,7 @@ class WorldGapAnalysisSignature(dspy.Signature):  # type: ignore[misc]
         desc="JSON list of the most important unanswered world-building questions."
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     gaps: str = dspy.OutputField(
         desc=(
             "JSON array of gap recommendations, ordered by priority. "
@@ -228,6 +229,7 @@ class WorldGapAnalysisModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("world_architect", ModelRole.LIGHT):
             return self.analyze(
+                language=language_for(),
                 world_state_summary=world_state_summary,
                 world_profile_context=world_profile_context,
                 coverage_summary=coverage_summary,

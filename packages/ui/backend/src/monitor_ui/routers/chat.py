@@ -47,6 +47,7 @@ from monitor_ui.ownership import (
     resource_route_guard,
 )
 from monitor_agents.dspy_runtime import stream_callback_var
+from monitor_agents.utils.world_language import bind_world
 from monitor_agents.loops.preplay_finalize import finalize_preplay
 from monitor_agents.loops.preplay_orchestrator import (
     start_character_interview,
@@ -211,7 +212,30 @@ except Exception:  # noqa: BLE001  # reason: optional dependency import: rewind 
 # In-process write-through cache
 # ---------------------------------------------------------------------------
 # reason: `dict` is the bare generic missing type parameters; in-process sessions cache holds heterogeneous per-session dict shapes (mode/title/ids/timestamps)
-_SESSIONS: dict[str, dict] = {}  # type: ignore
+class _SessionStore(dict):  # type: ignore[type-arg]
+    """The sessions cache. Reading a session binds its world for the request.
+
+    Every play flow starts by reading its session here, so what the agents
+    write afterwards is in that world's language (P-8).
+    """
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        session = super().get(key, default)
+        _bind_session_world(session)
+        return session
+
+    def __getitem__(self, key: Any) -> Any:
+        session = super().__getitem__(key)
+        _bind_session_world(session)
+        return session
+
+
+def _bind_session_world(session: Any) -> None:
+    if isinstance(session, dict):
+        bind_world(session.get("universe_id") or session.get("world_id"))
+
+
+_SESSIONS: dict[str, dict] = _SessionStore()  # type: ignore
 # reason: `list[dict]` is the bare generic missing type parameters; in-process messages cache holds per-session message lists with heterogeneous metadata shapes
 _MESSAGES: dict[str, list[dict]] = {}  # type: ignore
 _MESSAGES_MAX = 50

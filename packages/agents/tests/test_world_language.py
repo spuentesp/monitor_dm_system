@@ -55,10 +55,10 @@ def _forget() -> Any:
 
 
 def _readers(universe: Any, facts: list[Any]) -> Any:
-    async def fake_read(fn: Any, *args: Any) -> Any:
-        return universe if fn.__name__ == "neo4j_get_universe" else facts
+    def fake_read(_uid: Any) -> list[str]:
+        return [line for line in [wl._texts(universe) if universe else "", *(wl._texts(f) for f in facts)] if line]
 
-    return patch("monitor_agents.utils.db_readers.run_sync_read", fake_read)
+    return patch.object(wl, "_read_texts", fake_read)
 
 
 def test_the_language_is_judged_from_the_worlds_texts_once() -> None:
@@ -216,3 +216,64 @@ def test_the_world_architect_passes_the_language_on() -> None:
         architect.forward(user_message="Crea un valle", conversation_history="", world_state_summary="{}", language="Spanish")
         architect.forward(user_message="Crea un valle", conversation_history="", world_state_summary="{}")
     assert got == ["Spanish", wl.UNKNOWN]
+
+
+
+# Signatures that do not write prose for the player or the world: they
+# extract from a source text (its language is the source's), judge, or
+# return labels, numbers or JSON of names.
+_EXEMPT_MODULES = ("monitor_agents.analyzer.", "monitor_agents.book_decomposition.")
+_EXEMPT = {
+    "canonkeeper.canonkeeper.CanonKeeperReasoningSignature",
+    "canonkeeper.canonkeeper.PolicyCheckSignature",
+    "canonkeeper.verification.EndedTieSignature",
+    "canonkeeper.verification.OffscreenMoveSignature",
+    "character_creator.character_creation.AttributeAssignmentSignature",
+    "character_creator.character_creation.SkillSelectionSignature",
+    "character_creator.text_matching.OptionMatchSignature",
+    "context_assembly.context_assembly.QueryFormulationSignature",
+    "gm_agent._GMSignatureExtract",  # unused: ReAct builds its extract step from _GMReActSignature
+    "indexer.lorebook.LorebookKeywordExtractionSignature",
+    "ingestion.session_ingest.SessionListenerSignature",
+    "narrator.narrator.CompatSignature",
+    "npc_scene_generator.npc_scene_generator.NPCSceneGeneratorSignature",  # unused
+    "npc_scene_generator.npc_scene_generator.ScenePromptSignature",  # unused
+    "npc_voice.npc_voice.NPCIntentSignature",
+    "story.story.StoryTimeSeedSignature",
+    "utils.world_language.WorldLanguageSignature",
+    "world_seed.signatures.WorldStartEstimateSignature",
+}
+
+
+def test_every_signature_that_writes_is_given_the_language() -> None:
+    """The world architect was missed once because nothing listed the writers (P-8)."""
+    import importlib
+    import inspect
+    import pkgutil
+
+    import monitor_agents
+
+    missing = []
+    for info in pkgutil.walk_packages(monitor_agents.__path__, "monitor_agents."):
+        if info.name.startswith(_EXEMPT_MODULES):
+            continue
+        module = importlib.import_module(info.name)
+        for name, obj in vars(module).items():
+            if inspect.isclass(obj) and issubclass(obj, dspy.Signature) and obj.__module__ == module.__name__:
+                key = f"{module.__name__.removeprefix('monitor_agents.')}.{name}"
+                if key not in _EXEMPT and "language" not in obj.input_fields:
+                    missing.append(key)
+    assert not missing
+
+
+def test_a_module_deep_in_a_flow_writes_in_the_bound_worlds_language() -> None:
+    """The world is bound where the flow starts; a writer in a worker thread reads it."""
+    uid = str(uuid4())
+    wl._known[uid] = "Spanish"
+
+    async def flow() -> str:
+        wl.bind_world(uid)
+        return await asyncio.to_thread(wl.language_for)
+
+    assert asyncio.run(flow()) == "Spanish"
+    assert wl.language_for() == wl.UNKNOWN  # nothing bound outside that flow

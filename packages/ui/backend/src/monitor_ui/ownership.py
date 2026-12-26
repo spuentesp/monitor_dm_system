@@ -24,6 +24,7 @@ from uuid import UUID
 
 from collections.abc import Awaitable, Callable, Iterable
 
+from monitor_agents.utils.world_language import bind_world
 from fastapi import Depends, HTTPException, Request, status
 
 from monitor_data.db.postgres import PostgresClient
@@ -65,11 +66,16 @@ async def require_universe_owner(
     """Return the registry row iff the principal owns the universe, else 404."""
     if universe_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    row: dict[str, Any] | None
     if _is_local_mode(principal):
-        return {"id": str(universe_id), "owner_id": principal.user_id}
-    row = await db.world_get_for_owner(str(universe_id), principal.user_id)
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+        row = {"id": str(universe_id), "owner_id": principal.user_id}
+    else:
+        row = await db.world_get_for_owner(str(universe_id), principal.user_id)
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    # The request is about this world: what its agents write is in its
+    # language (P-8). Only after the owner check passes.
+    bind_world(universe_id)
     return row
 
 

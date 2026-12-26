@@ -12,6 +12,7 @@ import re
 
 from typing import Any
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 
 class ContradictionSignature(dspy.Signature):  # type: ignore[misc]
@@ -19,6 +20,7 @@ class ContradictionSignature(dspy.Signature):  # type: ignore[misc]
 
     context = dspy.InputField(desc="Established facts and lore that are considered canon.")
     new_fact = dspy.InputField(desc="The new fact to verify against the context.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     has_contradiction = dspy.OutputField(desc="Boolean: True if the new fact contradicts the context, False otherwise.")
     explanation = dspy.OutputField(
         desc="If has_contradiction is True, explain why. If False, explain why it's consistent."
@@ -42,7 +44,7 @@ class ContradictionModule(dspy.Module):  # type: ignore[misc]
         from monitor_agents.dspy_runtime import dspy_context_for
 
         with dspy_context_for("canonkeeper", ModelRole.HEAVY):
-            result = self.verify(context=context, new_fact=new_fact)
+            result = self.verify(language=language_for(), context=context, new_fact=new_fact)
         # Parse boolean from string output
         has_contradiction = str(result.has_contradiction).strip().lower() in (
             "true",
@@ -148,6 +150,7 @@ class BatchContradictionSignature(dspy.Signature):  # type: ignore[misc]
 
     context = dspy.InputField(desc="Established canon facts and axioms (the existing world).")
     new_facts = dspy.InputField(desc="A numbered list of candidate new facts, one per line, e.g. '1. ...\\n2. ...'.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     contradictions = dspy.OutputField(
         desc=(
             "For each candidate that DIRECTLY contradicts the context, output one line "
@@ -179,7 +182,7 @@ class BatchContradictionModule(dspy.Module):  # type: ignore[misc]
         from monitor_agents.dspy_runtime import dspy_context_for
 
         with dspy_context_for("canonkeeper", ModelRole.HEAVY):
-            result = self.verify(context=context, new_facts=new_facts)
+            result = self.verify(language=language_for(), context=context, new_facts=new_facts)
 
         raw = str(getattr(result, "contradictions", "") or "").strip()
         if not raw or raw.strip().upper() == "NONE":
@@ -210,6 +213,7 @@ class ImplicationContradictionSignature(dspy.Signature):  # type: ignore[misc]
 
     context = dspy.InputField(desc="Established canon facts and axioms (the existing world).")
     new_facts = dspy.InputField(desc="A numbered list of candidate new facts, one per line, e.g. '1. ...\\n2. ...'.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     contradictions = dspy.OutputField(
         desc=(
             "For each candidate that IMPLICITLY contradicts the context — the conflict "
@@ -250,7 +254,7 @@ class ImplicationContradictionModule(dspy.Module):  # type: ignore[misc]
         from monitor_agents.dspy_runtime import dspy_context_for
 
         with dspy_context_for("canonkeeper", ModelRole.HEAVY):
-            result = self.verify(context=context, new_facts=new_facts)
+            result = self.verify(language=language_for(), context=context, new_facts=new_facts)
 
         raw = str(getattr(result, "contradictions", "") or "").strip()
         if not raw or raw.strip().upper() == "NONE":

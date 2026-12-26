@@ -17,7 +17,7 @@ import dspy
 
 from monitor_agents.utils.language_rule import LANGUAGE_RULE
 from monitor_agents.canonkeeper.world_changes import WORLD_CHANGES_DESC
-from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -227,6 +227,7 @@ class ContextAssemblySignature(dspy.Signature):  # type: ignore[misc]
         desc="Optional compact source-profile hints (system name, taxonomy containers, alias lexicon, canon signal terms). Use these to prefer native terminology when ranking context."
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     summary: str = dspy.OutputField(
         desc=(
             "Concise, relevance-ranked context summary. "
@@ -303,6 +304,7 @@ class ContextAssemblyModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("context_assembly", ModelRole.STANDARD):
             return self.summarise(
+                language=language_for(),
                 player_action=player_action,
                 raw_entities=raw_entities,
                 raw_memories=raw_memories,

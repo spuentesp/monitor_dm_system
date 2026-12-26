@@ -56,7 +56,8 @@ class StoryCreate(BaseModel):
 class StoryUpdate(BaseModel):
     """Request to update a Story.
 
-    Only mutable fields can be updated: title, theme, premise, status.
+    Only mutable fields can be updated: title, theme, premise, status, and the
+    in-universe start time (set once the story's clock is known).
     Structural fields require special operations.
     """
 
@@ -64,6 +65,7 @@ class StoryUpdate(BaseModel):
     theme: str | None = Field(None, max_length=500)
     premise: str | None = Field(None, max_length=2000)
     status: StoryStatus | None = None
+    start_time_ref: datetime | None = Field(None, description="In-universe start time")
 
 
 class StoryResponse(BaseModel):
