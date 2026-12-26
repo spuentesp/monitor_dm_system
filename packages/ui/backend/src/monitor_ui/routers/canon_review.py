@@ -68,6 +68,10 @@ from .ingest_shared import db_op, validate_uuid
 
 
 router = APIRouter(dependencies=[Depends(resource_route_guard)])
+
+# Accepted in review and then true in the world, each through CanonKeeper (CF-8):
+# play and session-log changes, prep's new NPCs and places, and resolutions.
+APPLIED_ON_ACCEPT = REVIEWED_CHANGES | {"prep_tonight", "contradiction_resolution"}
 log = structlog.get_logger()
 
 
@@ -875,8 +879,16 @@ async def _apply_to_world(proposal: ProposedChangeResponse) -> None:
         universe_id = await _universe_of_story(proposal.story_id)
     if universe_id is None:
         raise HTTPException(status_code=409, detail="The world of this proposal could not be found.")
+    keeper = CanonKeeper()
+    commit = {
+        "prep_tonight": keeper.commit_reviewed_entity,
+        "contradiction_resolution": keeper.commit_contradiction_resolution,
+    }.get(proposal.proposal_type or "", keeper.commit_reviewed_change)
     try:
-        await CanonKeeper().commit_reviewed_change(proposal.model_dump(mode="json"), UUID(str(universe_id)))
+        await commit(proposal.model_dump(mode="json"), UUID(str(universe_id)))
+    except ValueError as exc:
+        # The world no longer holds what the change is about: say so, keep it pending.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (QuotaExceededError, OwnerViolationError):
         raise
     except Exception as exc:
@@ -995,7 +1007,7 @@ async def accept_proposal(
             log.warning("knowledge correction failed for %s: %s", proposal_id, exc)
             raise HTTPException(status_code=503, detail="Could not apply the knowledge correction.") from exc
 
-    if proposal.proposal_type in REVIEWED_CHANGES and not is_knowledge_correction:
+    if proposal.proposal_type in APPLIED_ON_ACCEPT and not is_knowledge_correction:
         # Before the status: a change that could not be applied stays pending.
         await _apply_to_world(proposal)
 

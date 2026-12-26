@@ -78,6 +78,8 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
         scene_id: scope === "scene" ? sceneId || null : null,
         fact_a: c.fact_a,
         fact_b: c.fact_b,
+        fact_a_id: c.fact_a_id ?? null,
+        fact_b_id: c.fact_b_id ?? null,
         conflict_type: c.conflict_type ?? "semantic",
         resolution,
         explanation: `${c.explanation} Resolution: ${resolution.replace(/_/g, " ")}.`,
@@ -195,19 +197,24 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
             <p className="text-xs text-cyan-400/80">💡 {c.suggestion}</p>
             <div className="flex items-center gap-1 pt-1">
               <select
+                aria-label="Resolution"
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value as typeof resolution)}
                 className="input-cyber py-1 text-xs"
               >
-                <option value="retcon_older">Retcon older fact</option>
-                <option value="retcon_newer">Retcon newer fact</option>
+                {/* A retcon retires one of the two graph facts, so it needs both ids. */}
+                <option value="retcon_older" disabled={!(c.fact_a_id && c.fact_b_id)}>Retcon older fact</option>
+                <option value="retcon_newer" disabled={!(c.fact_a_id && c.fact_b_id)}>Retcon newer fact</option>
                 <option value="apparent_contradiction">Mark apparent contradiction</option>
                 <option value="explanation_fact">Create explanation fact</option>
               </select>
               <button
                 type="button"
                 onClick={() => resolveMutation.mutate(c)}
-                disabled={resolveMutation.isPending}
+                disabled={
+                  resolveMutation.isPending ||
+                  (resolution.startsWith("retcon") && !(c.fact_a_id && c.fact_b_id))
+                }
                 className="text-[10px] px-2 py-1 rounded border border-cyan-500/25 text-cyan-300 hover:bg-cyan-500/10"
               >
                 Resolve

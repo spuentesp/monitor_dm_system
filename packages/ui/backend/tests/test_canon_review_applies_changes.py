@@ -75,3 +75,43 @@ def test_a_change_without_a_world_stays_pending(
 def test_proposals_with_their_own_commit_are_left_to_it(hermetic: HermeticStack, applied: AsyncMock) -> None:  # noqa: F811
     assert _accept(_queued(hermetic, uuid4(), "create_axiom")).status_code == 200
     applied.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "method"),
+    [
+        ("prep_tonight", "commit_reviewed_entity"),
+        ("contradiction_resolution", "commit_contradiction_resolution"),
+    ],
+)
+def test_prep_and_resolutions_reach_the_world_through_their_own_commit(
+    hermetic: HermeticStack, applied: AsyncMock, monkeypatch: pytest.MonkeyPatch, kind: str, method: str  # noqa: F811
+) -> None:
+    """CF-5, CF-7: accepting prep's NPCs or a resolution used to change nothing."""
+    own = AsyncMock()
+    monkeypatch.setattr(CanonKeeper, method, own)
+    universe_id = uuid4()
+    proposal_id = _queued(hermetic, universe_id, kind)
+
+    response = _accept(proposal_id)
+
+    assert response.status_code == 200, response.text
+    proposal, universe = own.await_args.args
+    assert (proposal["proposal_id"], universe) == (proposal_id, universe_id)
+    applied.assert_not_awaited()
+    assert _status(hermetic, proposal_id) == "accepted"
+
+
+def test_a_resolution_the_world_no_longer_supports_stays_pending(
+    hermetic: HermeticStack, applied: AsyncMock, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    monkeypatch.setattr(
+        CanonKeeper,
+        "commit_contradiction_resolution",
+        AsyncMock(side_effect=ValueError("A fact of this contradiction is no longer in this world")),
+    )
+    proposal_id = _queued(hermetic, uuid4(), "contradiction_resolution")
+    response = _accept(proposal_id)
+    assert response.status_code == 409
+    assert "no longer in this world" in response.json()["detail"]
+    assert _status(hermetic, proposal_id) == "pending"

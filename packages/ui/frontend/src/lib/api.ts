@@ -1558,6 +1558,8 @@ export const gmApi = {
     scene_id?: string | null;
     fact_a: string;
     fact_b: string;
+    fact_a_id?: string | null;
+    fact_b_id?: string | null;
     conflict_type?: string;
     resolution: "retcon_older" | "retcon_newer" | "apparent_contradiction" | "explanation_fact";
     explanation: string;

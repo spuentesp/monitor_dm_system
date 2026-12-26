@@ -3063,13 +3063,98 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             proposal_id,
             {**proposal, "content": content, "universe_id": str(universe_id)},
             None,
-            CanonKeeperVerdict(
-                proposal_id=UUID(proposal_id),
-                decision=CanonKeeperDecision.ACCEPTED,
-                reasoning="Accepted during human review",
-                confidence=1.0,
-            ),
+            self._reviewed_verdict(proposal_id),
         )
+
+    def _reviewed_verdict(self, proposal_id: str) -> CanonKeeperVerdict:
+        return CanonKeeperVerdict(
+            proposal_id=UUID(proposal_id),
+            decision=CanonKeeperDecision.ACCEPTED,
+            reasoning="Accepted during human review",
+            confidence=1.0,
+        )
+
+    async def commit_reviewed_entity(self, proposal: dict[str, Any], universe_id: UUID) -> None:
+        """Create an entity a person accepted in the review queue (CF-7, CF-8).
+
+        Session prep stages new NPCs and places as entity proposals. A name the
+        world already has is the same entity, not a second one.
+        Raises when it could not be applied; the caller keeps it pending.
+        """
+        from monitor_data.db.mongodb import get_mongodb_client
+
+        proposal_id = str(proposal["proposal_id"])
+        content = {**dict(proposal.get("content") or {}), "is_archetype": False, "canon_level": "canon"}
+        await self._commit_entity(
+            get_mongodb_client().get_collection("proposed_changes"),
+            proposal_id,
+            {**proposal, "payload": None, "content": content, "universe_id": str(universe_id)},
+            None,
+            self._reviewed_verdict(proposal_id),
+        )
+
+    _RETCON_LOSER = {"retcon_older": 0, "retcon_newer": -1}
+
+    async def commit_contradiction_resolution(self, proposal: dict[str, Any], universe_id: UUID) -> None:
+        """Apply a contradiction resolution a person accepted (CF-5, CF-8).
+
+        A retcon retires the losing fact: it stays in the graph, superseded
+        and marked retconned, with the resolution as its reason. Every
+        resolution then adds its explanation as a canon fact about the same
+        entities. Raises when it could not be applied; the caller keeps it
+        pending, and a retry does not retcon twice.
+        """
+        proposal_id = str(proposal["proposal_id"])
+        content = dict(proposal.get("content") or {})
+        statement = str(content.get("statement") or "").strip()
+        if not statement:
+            raise ValueError("The resolution has no explanation to record")
+
+        facts: list[dict[str, Any]] = []
+        for raw_id in (content.get("fact_a_id"), content.get("fact_b_id")):
+            if not raw_id:
+                continue
+            fact = self._parse_tool_result(await self.call_tool("neo4j_get_fact", {"fact_id": str(UUID(str(raw_id)))}))
+            if not fact or str(fact.get("universe_id")) != str(universe_id):
+                raise ValueError("A fact of this contradiction is no longer in this world")
+            facts.append(fact)
+
+        resolution = str(content.get("resolution") or "")
+        if resolution in self._RETCON_LOSER:
+            if len(facts) != 2 or facts[0].get("id") == facts[1].get("id"):
+                raise ValueError("A retcon needs the two facts of the contradiction")
+            facts.sort(key=lambda f: str(f.get("created_at") or ""))
+            loser = facts[self._RETCON_LOSER[resolution]]
+            props = dict(loser.get("properties") or {})
+            if props.get("retconned_by") != proposal_id:
+                props.update({"retconned_by": proposal_id, "retcon_reason": statement[:2000]})
+                result = await self.call_tool(
+                    "neo4j_update_fact",
+                    {
+                        "fact_id": str(loser["id"]),
+                        "params": {"status": "superseded", "canon_level": "retconned", "properties": props},
+                    },
+                )
+                self._check_tool_error(result, "neo4j_update_fact")
+
+        entity_ids = list(dict.fromkeys(str(e) for f in facts for e in (f.get("entity_ids") or [])))
+        evidence = [f"proposal:{proposal_id}", *(f"fact:{f['id']}" for f in facts if f.get("id"))]
+        fact = await self.call_tool(
+            "neo4j_create_fact",
+            {
+                "params": {
+                    "universe_id": str(universe_id),
+                    "statement": statement[:2000],
+                    "fact_type": "state",
+                    "entity_ids": entity_ids,
+                    "canon_level": "canon",
+                    "confidence": 1.0,
+                    "authority": "gm",
+                    "properties": {"evidence_refs": evidence, "proposal_id": proposal_id, "resolution": resolution},
+                }
+            },
+        )
+        self._check_tool_error(fact, "neo4j_create_fact")
 
     async def _already_decided(self, proposal: dict[str, Any]) -> bool:
         """Whether a person decided this change in the review queue already."""

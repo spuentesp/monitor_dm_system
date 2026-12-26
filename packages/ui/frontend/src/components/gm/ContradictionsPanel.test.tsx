@@ -101,4 +101,36 @@ describe("ContradictionsPanel", () => {
     );
     expect(screen.getByText(/select a universe to detect contradictions/i)).toBeInTheDocument();
   });
+
+  it("sends both fact ids with a retcon so the losing fact can be retired (CF-5)", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({
+      contradictions: [{ ...CONTRADICTION, fact_a_id: "fa-1", fact_b_id: "fb-2" }],
+    });
+    const resolve = vi.spyOn(gmApi, "resolveContradiction").mockResolvedValue({ proposal_id: "p-1" });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Resolution" }), "retcon_older");
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    await waitFor(() => expect(resolve).toHaveBeenCalled());
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({ resolution: "retcon_older", fact_a_id: "fa-1", fact_b_id: "fb-2" }),
+    );
+  });
+
+  it("does not offer a retcon when the facts have no ids", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({ contradictions: [CONTRADICTION] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+
+    expect(screen.getByRole("option", { name: "Retcon older fact" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Retcon newer fact" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Create explanation fact" })).toBeEnabled();
+  });
 });

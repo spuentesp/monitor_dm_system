@@ -260,6 +260,10 @@ class ResolveContradictionRequest(BaseModel):
     scene_id: UUID | None = None
     fact_a: str = Field(min_length=1, max_length=2000)
     fact_b: str = Field(min_length=1, max_length=2000)
+    # The graph facts in conflict, when the detector knew them. A retcon needs
+    # both: it retires the older or newer one on acceptance (CF-5).
+    fact_a_id: UUID | None = None
+    fact_b_id: UUID | None = None
     conflict_type: str = Field(default="semantic", max_length=50)
     resolution: Literal[
         "retcon_older",
@@ -684,6 +688,11 @@ async def resolve_contradiction(
     await require_universe_owner(db, principal, req.universe_id)
     if req.story_id is None and req.scene_id is None:
         raise HTTPException(status_code=422, detail="A story or scene is required for the review queue.")
+    if req.resolution in ("retcon_older", "retcon_newer") and not (req.fact_a_id and req.fact_b_id):
+        raise HTTPException(
+            status_code=422,
+            detail="A retcon needs the ids of both facts; explain the contradiction instead.",
+        )
     resolution_source = f"contradiction_resolution:{uuid4()}"
     content = {
         "statement": req.explanation.strip(),
@@ -693,6 +702,8 @@ async def resolve_contradiction(
         "conflict_type": req.conflict_type,
         "fact_a": req.fact_a,
         "fact_b": req.fact_b,
+        "fact_a_id": str(req.fact_a_id) if req.fact_a_id else None,
+        "fact_b_id": str(req.fact_b_id) if req.fact_b_id else None,
         "resolved_at": datetime.now(UTC).isoformat(),
     }
     try:
