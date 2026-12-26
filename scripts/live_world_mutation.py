@@ -287,6 +287,55 @@ def play(run: Run, judge: Any) -> None:
     run.check("Lucía is wounded", "wounded" in run.tags("Lucía Prado"), run.tags("Lucía Prado"))
     owners = [a for a, t, b in edges if t == "OWNS" and b == "Medallón de Plata"]
     run.check("Inés has the medallion, and only she", owners == ["Inés Calder"], owners)
+    allied = run.rows(
+        "MATCH (f:Fact {universe_id: $u}) WHERE f.properties CONTAINS '|ALLIED_WITH|' "
+        "RETURN f.statement AS s, f.status AS status"
+    )
+    current = [r["s"] for r in allied if r["status"] == "active"]
+    run.check("the old alliance is no longer stated as current", allied and not current, allied)
+
+    print("7. the GM's prep and a retcon reach the world", flush=True)
+    staged = run.post(
+        "/api/gm/prep/commit",
+        {**log, "npcs": [{"name": "Ramiro Ostos", "description": "Prestamista del Gremio.", "want": "cobrar"}]},
+    )["staged_proposal_ids"]
+    for proposal_id in staged:
+        run.post(f"/api/canon-review/{proposal_id}/accept", reason="lo preparé yo")
+    ramiro = [(e["entity_type"], e.get("canon_level")) for e in run.entities().get("Ramiro Ostos", [])]
+    run.check("an accepted prep NPC is in the world", ramiro == [("character", "canon")], (staged, ramiro))
+    located = run.rows(
+        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.statement CONTAINS 'Plaza de Brezal' "
+        "AND f.properties CONTAINS 'world_architect' RETURN f.id AS id, f.statement AS s"
+    )
+    died = run.rows(
+        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.properties CONTAINS 'scene:' "
+        "RETURN f.id AS id, f.statement AS s ORDER BY f.created_at LIMIT 1"
+    )
+    if located and died:
+        resolved = run.post(
+            "/api/gm/contradictions/resolve",
+            {
+                **log,
+                "fact_a": located[0]["s"],
+                "fact_b": died[0]["s"],
+                "fact_a_id": located[0]["id"],
+                "fact_b_id": died[0]["id"],
+                "resolution": "retcon_older",
+                "explanation": "Tomás ya no está en la plaza: lo que pasó en la escena manda.",
+            },
+        )
+        run.post(f"/api/canon-review/{resolved['proposal_id']}/accept", reason="retcon", override_reason="lo decide el GM")
+        old = [
+            dict(r)
+            for r in get_neo4j_client().execute_read(
+                "MATCH (f:Fact {id: $id}) RETURN f.status AS status, f.canon_level AS level", {"id": located[0]["id"]}
+            )
+        ]
+        run.check("a retcon retires the older fact", old == [{"status": "superseded", "level": "retconned"}], old)
+        why = run.rows("MATCH (f:Fact {universe_id: $u}) WHERE f.statement STARTS WITH 'Tomás ya no está' RETURN f.status AS s")
+        run.check("and records why", why == [{"s": "active"}], why)
+    else:
+        run.check("a retcon retires the older fact", False, ("no facts to retcon", located, died))
 
 
 def main() -> int:
@@ -310,7 +359,8 @@ def main() -> int:
                 print(f"  CRASH {type(exc).__name__}: {exc}", flush=True)
             for name, ok, _ in run.checks:
                 totals[name].append(ok)
-            told = [t for t in run.transcript if t["gm"]]
+            # Only what a model wrote: the end-of-scene notice is a fixed English string.
+            told = [t for t in run.transcript if t["gm"] and (t.get("meta") or {}).get("type") != "end_scene"]
             mixed = [t for t in told if FOREIGN.search(t["gm"])]
             slowest = max((t["s"] for t in run.transcript), default=0)
             print(f"  note: {len(mixed)}/{len(told)} texts mix languages; slowest step {slowest:.0f} s", flush=True)
