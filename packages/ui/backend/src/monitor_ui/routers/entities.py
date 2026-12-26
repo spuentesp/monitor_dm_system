@@ -2070,17 +2070,14 @@ async def list_universe_relationships(
 ) -> dict[str, Any]:
     """List relationships whose endpoints both live in a universe (F2-2 phase 6).
 
-    Backs the Ontology page's Relationships tab. Universe scoping follows the
-    graph router's precedent (``routers/graph.py``): entities of the universe
-    are listed first, relationships are filtered to pairs inside that set.
+    Backs the Ontology page's Relationships tab. The query itself keeps only
+    relationships whose both ends belong to the universe, then pages them.
     """
-    from monitor_data.schemas.entities import EntityFilter
     from monitor_data.schemas.relationships import (
         RelationshipCategory,
         RelationshipFilter,
         RelationshipType,
     )
-    from monitor_data.tools.neo4j_tools.entities import neo4j_list_entities
     from monitor_data.tools.neo4j_tools.relationships import neo4j_list_relationships
 
     rel_type_enum = None
@@ -2097,23 +2094,22 @@ async def list_universe_relationships(
             raise HTTPException(422, f"Invalid category: {category}") from exc
 
     try:
-        entities_r = neo4j_list_entities(EntityFilter(universe_id=universe_id, limit=1000))
-        universe_entity_ids = {str(e.id) for e in entities_r.entities}
+        # Scoped and paged in the query, so the page and total are this world's.
         rels_r = neo4j_list_relationships(
-            RelationshipFilter(rel_type=rel_type_enum, category=category_enum, limit=1000)
+            RelationshipFilter(
+                universe_id=universe_id,
+                rel_type=rel_type_enum,
+                category=category_enum,
+                limit=limit,
+                offset=offset,
+            )
         )
     except Exception as exc:
         raise HTTPException(503, f"Relationship lookup failed: {exc}") from exc
 
-    in_universe = [
-        r
-        for r in rels_r.relationships
-        if str(r.from_entity_id) in universe_entity_ids and str(r.to_entity_id) in universe_entity_ids
-    ]
-    page = in_universe[offset : offset + limit]
     return {
-        "relationships": [r.model_dump(mode="json") for r in page],
-        "total": len(in_universe),
+        "relationships": [r.model_dump(mode="json") for r in rels_r.relationships],
+        "total": rels_r.total,
         "limit": limit,
         "offset": offset,
     }

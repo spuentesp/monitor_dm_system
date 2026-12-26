@@ -688,3 +688,40 @@ def test_get_state_tags_entity_not_found(mock_get_client: Mock):
 
     with pytest.raises(ValueError, match="Entity .* not found"):
         neo4j_get_state_tags(uuid4())
+
+
+@patch("monitor_data.tools.neo4j_tools.relationships.get_neo4j_client")
+def test_list_relationships_by_universe_scopes_both_ends_before_paging(mock_get_client: Mock):
+    """A universe filter keeps only edges inside that world, before SKIP/LIMIT (DL-14, M-8).
+
+    Scoping after a global page let another world's edges push this world's out.
+    """
+    mock_client = Mock()
+    mock_get_client.return_value = mock_client
+    mock_client.execute_read.side_effect = [[{"total": 0}], []]
+    universe_id = uuid4()
+
+    result = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=10, offset=20))
+
+    count_query, count_params = mock_client.execute_read.call_args_list[0].args
+    data_query, data_params = mock_client.execute_read.call_args_list[1].args
+    scope = "from.universe_id = $universe_id AND to.universe_id = $universe_id"
+    assert scope in count_query
+    assert data_query.index(scope) < data_query.index("SKIP $offset")
+    assert count_params["universe_id"] == data_params["universe_id"] == str(universe_id)
+    assert (data_params["limit"], data_params["offset"]) == (10, 20)
+    assert result.total == 0
+
+
+@patch("monitor_data.tools.neo4j_tools.relationships.get_neo4j_client")
+def test_list_relationships_without_universe_is_unscoped(mock_get_client: Mock):
+    """Without a universe the query is unchanged (callers that scope by entity)."""
+    mock_client = Mock()
+    mock_get_client.return_value = mock_client
+    mock_client.execute_read.side_effect = [[{"total": 0}], []]
+
+    neo4j_list_relationships(RelationshipFilter(entity_id=uuid4()))
+
+    data_query, data_params = mock_client.execute_read.call_args_list[1].args
+    assert "universe_id" not in data_query
+    assert "universe_id" not in data_params

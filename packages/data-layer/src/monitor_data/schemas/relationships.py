@@ -292,6 +292,10 @@ class RelationshipFilter(BaseModel):
     """Filter parameters for listing relationships."""
 
     entity_id: UUID | None = Field(None, description="Filter by entity (as source or target)")
+    universe_id: UUID | None = Field(
+        None,
+        description="Only relationships whose both ends belong to this universe",
+    )
     rel_type: RelationshipType | None = Field(None, description="Filter by relationship type")
     category: RelationshipCategory | None = Field(None, description="Filter by category")
     subcategory: RelationshipSubcategory | None = Field(

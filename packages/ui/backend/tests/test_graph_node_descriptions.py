@@ -85,9 +85,9 @@ def _entity(universe_id, name):
 
 
 def test_ego_graph_centres_on_the_requested_entity_and_stays_in_its_universe(monkeypatch: pytest.MonkeyPatch):
-    """The route filtered with EntityFilter(id=...) and RelationshipFilter(universe_id=...),
-    neither of which is a field: it centred on the universe's *first* entity and
-    walked relationships from every universe."""
+    """The route once filtered with EntityFilter(id=...) and an unscoped relationship
+    list: it centred on the universe's *first* entity and walked relationships from
+    every universe. Relationships are now scoped to the universe in the query."""
     uid = uuid4()
     first = _entity(uid, "First")
     wanted = _entity(uid, "Wanted")
@@ -103,7 +103,19 @@ def test_ego_graph_centres_on_the_requested_entity_and_stays_in_its_universe(mon
     rels = [rel(wanted, friend, 1), rel(wanted, foreign, 2)]  # the second crosses universes
     monkeypatch.setattr(graph_mod, "neo4j_get_entity", lambda eid: by_id.get(eid))
     monkeypatch.setattr(graph_mod, "neo4j_list_entities", lambda f: SimpleNamespace(entities=[first, wanted, friend]))
-    monkeypatch.setattr(graph_mod, "neo4j_list_relationships", lambda f: SimpleNamespace(relationships=rels))
+    seen_filters: list = []
+
+    def list_rels(f):
+        # Emulates the query's scope (tested in the data layer): both ends in f.universe_id.
+        seen_filters.append(f)
+        inside = [
+            r
+            for r in rels
+            if by_id[r.from_entity_id].universe_id == by_id[r.to_entity_id].universe_id == f.universe_id
+        ]
+        return SimpleNamespace(relationships=inside)
+
+    monkeypatch.setattr(graph_mod, "neo4j_list_relationships", list_rels)
 
     r = TestClient(app).get(f"/api/graph/universes/{uid}/graph/entity/{wanted.id}", params={"depth": 2})
 
@@ -113,6 +125,7 @@ def test_ego_graph_centres_on_the_requested_entity_and_stays_in_its_universe(mon
     labels = {n["data"]["label"] for n in body["nodes"]}
     assert labels == {"Wanted", "Friend"}  # centred on Wanted; not First; never Foreign
     assert body["nodes"][0]["id"] == str(wanted.id)
+    assert seen_filters and all(f.universe_id == uid for f in seen_filters)
 
     # An entity that lives in another universe is not found through this one.
     r = TestClient(app).get(f"/api/graph/universes/{uid}/graph/entity/{foreign.id}")

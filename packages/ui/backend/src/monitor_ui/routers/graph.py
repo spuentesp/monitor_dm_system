@@ -149,7 +149,16 @@ async def get_world_graph(
             entities_r.entities.extend(extra.entities)
 
         visible_entity_ids = {str(e.id) for e in entities_r.entities}
-        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1000))
+        # Each visible world is read on its own, scoped in the query, so a
+        # large foreign world cannot push this one's relationships off the page.
+        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1))
+        rels_r.relationships = []
+        for u in universes:
+            if universe_id and str(u.id) != str(universe_id):
+                continue
+            rels_r.relationships.extend(
+                neo4j_list_relationships(RelationshipFilter(universe_id=u.id, limit=1000)).relationships
+            )
         # Relationships are kept only between visible (owned) entities.
         rels_r.relationships = [
             r
@@ -381,8 +390,8 @@ async def get_universe_graph(
         entity_filter = EntityFilter(universe_id=universe_id, limit=limit_per_depth)
         entities_r = neo4j_list_entities(entity_filter)
 
-        # ── Load relationships ───────────────────────────────────
-        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1000))
+        # ── Load relationships (scoped to universe in the query) ──
+        rels_r = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=1000))
 
         # ── Apply filters ──────────────────────────────────────
         filtered_entities = entities_r.entities
@@ -514,17 +523,8 @@ async def get_entity_ego_graph(
                 "error": f"Entity {entity_id} not found in universe {universe_id}",
             }
 
-        # RelationshipFilter has no universe field either, so the list spans
-        # every universe: keep only edges between this universe's entities.
-        in_universe = {
-            str(e.id) for e in neo4j_list_entities(EntityFilter(universe_id=universe_id, limit=1000)).entities
-        }
-        rels_r = neo4j_list_relationships(RelationshipFilter(limit=1000))
-        rels_r.relationships = [
-            r
-            for r in rels_r.relationships
-            if str(r.from_entity_id) in in_universe and str(r.to_entity_id) in in_universe
-        ]
+        # Scoped in the query: only edges between this universe's entities.
+        rels_r = neo4j_list_relationships(RelationshipFilter(universe_id=universe_id, limit=1000))
 
     except HTTPException:
         raise

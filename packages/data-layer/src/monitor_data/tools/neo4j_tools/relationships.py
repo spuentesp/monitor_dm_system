@@ -200,6 +200,12 @@ def neo4j_list_relationships(
             where_clauses.append("(from.id = $entity_id OR to.id = $entity_id)")
         query_params["entity_id"] = str(params.entity_id)
 
+    if params.universe_id:
+        # Scoped inside the query, before SKIP/LIMIT, so another world's
+        # relationships can never crowd this world's out of the page.
+        where_clauses.append("from.universe_id = $universe_id AND to.universe_id = $universe_id")
+        query_params["universe_id"] = str(params.universe_id)
+
     if params.rel_type:
         where_clauses.append("type(r) = $rel_type")
         query_params["rel_type"] = params.rel_type.value
