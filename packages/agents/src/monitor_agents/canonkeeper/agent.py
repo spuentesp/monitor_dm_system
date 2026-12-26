@@ -3059,17 +3059,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             proposal_id,
             str(content.get("statement") or ""),
             (from_id or "", str(rel["type"]), to_id) if to_id and rel.get("type") else None,
-            when={
-                key: value
-                for key, value in {
-                    "ended_at_world_time": content.get("time_ref") or proposal.get("time_ref"),
-                    "ended_in_scene": next(
-                        (r.split(":", 1)[1] for r in content.get("evidence_refs") or [] if str(r).startswith("scene:")),
-                        proposal.get("scene_id"),
-                    ),
-                }.items()
-                if value
-            },
+            when=await self._when_it_ended(content, proposal),
         )
 
         fact = await self.call_tool(
@@ -3243,6 +3233,42 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             found += page
             if len(page) < 100:  # the tool reads at most 100 a page
                 return found
+
+    async def _when_it_ended(self, content: dict[str, Any], proposal: dict[str, Any]) -> dict[str, Any]:
+        """The world's date and the scene a change happened in (DL-14).
+
+        A change made in play carries its scene. One the GM makes between
+        sessions (a prep, a session log, a retcon) carries none: it is dated
+        by the story's latest scene, which it follows.
+        """
+        scene_id = next(
+            (r.split(":", 1)[1] for r in content.get("evidence_refs") or [] if str(r).startswith("scene:")),
+            proposal.get("scene_id"),
+        )
+        time_ref = content.get("time_ref") or proposal.get("time_ref")
+        story_id = proposal.get("story_id")
+        if (not scene_id or not time_ref) and story_id:
+            try:
+                raw = await self.call_tool(
+                    "mongodb_list_scenes",
+                    {"params": {"story_id": str(story_id), "limit": 1, "sort_by": "created_at", "sort_order": "desc"}},
+                )
+                scenes = (raw.get("scenes") if isinstance(raw, dict) else getattr(raw, "scenes", None)) or []
+                latest: Any = scenes[0] if scenes else None
+                if isinstance(latest, dict):
+                    scene_id = scene_id or latest.get("scene_id") or latest.get("id")
+                    time_ref = time_ref or latest.get("time_ref")
+                elif latest is not None:
+                    scene_id = scene_id or getattr(latest, "scene_id", None)
+                    time_ref = time_ref or getattr(latest, "time_ref", None)
+            except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _when_it_ended)
+                logger.warning("World change %s: the story's latest scene could not be read: %s", proposal.get("proposal_id"), exc)
+        found = {"ended_at_world_time": time_ref, "ended_in_scene": scene_id}
+        return {
+            key: value.isoformat() if hasattr(value, "isoformat") else str(value)
+            for key, value in found.items()
+            if value
+        }
 
     async def _supersede_facts_of(
         self,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -622,6 +623,39 @@ async def test_an_ended_fact_says_when_and_in_which_scene_it_ended() -> None:
         "ended_in_scene": "s-7",
         "ended_at_world_time": "Day 12, dusk",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_change_made_between_sessions_is_dated_by_the_storys_last_scene() -> None:
+    """DL-14: a prep, a session log or a retcon carries no scene; live, 34 of 52 ended facts were undated."""
+    world = WorldWithFacts()
+    await _commit_to(world, {**_link("Vera", "ALLIED_WITH", "Gremio"), "summary": "Vera and the guild are allies"})
+    keeper = CanonKeeper()
+    asked: list[dict[str, Any]] = []
+
+    async def call(tool: str, args: dict[str, Any]) -> Any:
+        if tool == "mongodb_list_scenes":
+            asked.append(args["params"])
+            return {"scenes": [{"scene_id": "s-last", "time_ref": datetime(1000, 1, 3, 20, 0, tzinfo=UTC)}]}
+        return await world.call(tool, args)
+
+    keeper.call_tool = call  # type: ignore[method-assign]
+    proposal = parse_world_change({**_link("Vera", "ALLIED_WITH", "Gremio", ended=True), "summary": "They break"})
+    assert proposal is not None
+    proposal["content"].update(evidence_refs=["world_architect:p-2"])
+    await keeper._commit_world_change(
+        MagicMock(),
+        "p-2",
+        {**proposal, "universe_id": "u", "story_id": "story-1"},
+        None,
+        MagicMock(spec=CanonKeeperVerdict),
+    )
+    old = next(f for f in world.stored.values() if f["statement"] == "Vera and the guild are allies")
+    assert (old["properties"]["ended_in_scene"], old["properties"]["ended_at_world_time"]) == (
+        "s-last",
+        "1000-01-03T20:00:00+00:00",
+    )
+    assert asked == [{"story_id": "story-1", "limit": 1, "sort_by": "created_at", "sort_order": "desc"}]
 
 
 @pytest.mark.asyncio
