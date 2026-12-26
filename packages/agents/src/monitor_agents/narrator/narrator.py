@@ -17,6 +17,7 @@ import dspy
 
 from monitor_agents.utils.language_rule import LANGUAGE_RULE
 from monitor_agents.canonkeeper.world_changes import WORLD_CHANGES_DESC
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -155,6 +156,7 @@ class NarratorSignature(dspy.Signature):  # type: ignore[misc]
             "in established facts and avoid contradicting prior turns."
         )
     )
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
 
     # Outputs
     narrative_text: str = dspy.OutputField(
@@ -262,6 +264,7 @@ class NarratorModule(dspy.Module):  # type: ignore[misc]
         context_summary: str = "",
         cast_context: str = "",
         role: ModelRole | None = None,
+        language: str = "",
     ) -> dspy.Prediction:
         with dspy_context_for("narrator", role or ModelRole.HEAVY):
             # Field order matches NarratorSignature: static prefix first for caching.
@@ -277,6 +280,7 @@ class NarratorModule(dspy.Module):  # type: ignore[misc]
                 resolution_summary=resolution_summary,
                 setting_anchor=setting_anchor,
                 context_summary=context_summary,
+                language=language or UNKNOWN,
             )
 
 

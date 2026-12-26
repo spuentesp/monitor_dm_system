@@ -13,6 +13,7 @@ from __future__ import annotations
 import dspy
 
 from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -63,6 +64,7 @@ class StoryLedgerSignature(dspy.Signature):  # type: ignore[misc]
     previous_ledger: str = dspy.InputField(desc="Earlier ledger entries, one line each (may be empty).")
     agenda_moves: str = dspy.InputField(desc="What the world did while the scene was playing.")
     scene_time: str = dspy.InputField(desc="The scene's in-game start and end time.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
 
     summary: str = dspy.OutputField(
         desc="A 150-300 word summary of the scene: what the characters did, what it changed, "
@@ -88,6 +90,7 @@ class StoryLedgerModule(dspy.Module):  # type: ignore[misc]
         agenda_moves: str,
         scene_time: str,
         role: ModelRole | None = None,
+        language: str = "",
     ) -> dspy.Prediction:
         with dspy_context_for("story_ledger", role or ModelRole.STANDARD):
             return self.write(
@@ -95,6 +98,7 @@ class StoryLedgerModule(dspy.Module):  # type: ignore[misc]
                 previous_ledger=previous_ledger,
                 agenda_moves=agenda_moves,
                 scene_time=scene_time,
+                language=language or UNKNOWN,
             )
 
 

@@ -213,6 +213,7 @@ class StoryAgent(BaseAgent):
 
         from monitor_agents.services.roleplay_error_recorder import RoleplayErrorRecorder
         from monitor_agents.story.story import StoryLedgerModule
+        from monitor_agents.utils.world_language import world_language
 
         moves = list(agenda_moves or [])
         turns_text = _render_turns_for_prompt(scene_turns)
@@ -224,6 +225,7 @@ class StoryAgent(BaseAgent):
         open_questions: list[str] = []
 
         module = StoryLedgerModule()
+        language = await world_language(state.universe_id)
 
         def _write() -> Any:
             return module.forward(
@@ -231,6 +233,7 @@ class StoryAgent(BaseAgent):
                 previous_ledger=previous_text or "(this is the first scene)",
                 agenda_moves="; ".join(moves) if moves else "(the world stood still)",
                 scene_time=scene_time,
+                language=language,
             )
 
         try:

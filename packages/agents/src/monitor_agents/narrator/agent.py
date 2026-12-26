@@ -31,6 +31,7 @@ from monitor_data.usage import QuotaExceededError
 from monitor_agents.base import BaseAgent
 from monitor_agents.canonkeeper.world_changes import read_array
 from monitor_agents.dspy_runtime import resolve_dynamic_role
+from monitor_agents.utils.world_language import world_language
 from monitor_agents.llm_errors import (
     LLMErrorClass,
     LLMProviderUnavailable,
@@ -910,6 +911,9 @@ class Narrator(BaseAgent):
             "setting_anchor": setting_anchor,
             "context_summary": context.get("context_summary", ""),
             "role": dynamic_role,
+            "language": await world_language(
+                context.get("universe_id") or (getattr(story_state, "universe_id", None) if story_state else None)
+            ),
         }
         # Resilience: some providers (notably MiniMax) intermittently return a
         # response that the DSPy JSON adapter can't fully parse — e.g. it omits

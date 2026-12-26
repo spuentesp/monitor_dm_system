@@ -48,6 +48,7 @@ from uuid import UUID
 import dspy
 
 from monitor_agents.utils.language_rule import LANGUAGE_RULE
+from monitor_agents.utils.world_language import LANGUAGE_DESC, world_language
 import structlog
 
 from monitor_agents.base import BaseAgent
@@ -143,6 +144,8 @@ class _GMReActSignature(dspy.Signature):  # type: ignore[misc]
             "acknowledge and skip such material rather than describing it."
         )
     )
+
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
 
     # ── Outputs ──
     intent_type: str = dspy.OutputField(
@@ -531,6 +534,7 @@ class GMAgent(BaseAgent):
             A ``GMVerdict``. Never raises.
         """
         established = list(established_facts or [])[-20:]
+        language = await world_language(scene_context.get("universe_id"))
         entities_text = "\n".join(
             f"- {e.get('name', '?')} ({e.get('entity_type', '?')})" for e in (scene_context.get("entities") or [])
         )
@@ -614,6 +618,7 @@ class GMAgent(BaseAgent):
                         upstream_action_context=upstream_action_json,
                         upstream_pending_roll=upstream_pending_json,
                         table_agreements=agreements_block,
+                        language=language,
                     )
 
             try:

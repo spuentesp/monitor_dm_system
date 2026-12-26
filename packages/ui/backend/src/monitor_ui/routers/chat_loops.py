@@ -835,7 +835,9 @@ async def run_end_scene(
                 # The player gets the recap now; the world moves while they
                 # read it, and their next turn waits for it (M-36, P-1).
                 recap_started = time.monotonic()
-                summary = await _generate_scene_summary(session_id, messages)
+                summary = await _generate_scene_summary(
+                    session_id, messages, session.get("universe_id") or session.get("world_id")
+                )
                 timings["recap_s"] = round(time.monotonic() - recap_started, 1)
                 await _close_scene(session, scene_id, summary, metadata)
                 session["world_status"] = "advancing"
@@ -850,7 +852,7 @@ async def run_end_scene(
                 # moves, not after (M-36). Both are model calls.
                 world_meta, summary = await asyncio.gather(
                     _advance_world(session_id, session, scene_id, story_id, db_save_session, save=False),
-                    _generate_scene_summary(session_id, messages),
+                    _generate_scene_summary(session_id, messages, session.get("universe_id") or session.get("world_id")),
                 )
                 timings["world_and_recap_s"] = round(time.monotonic() - started - timings["canonize_s"], 1)
                 await _close_scene(session, scene_id, summary, metadata)
@@ -1080,7 +1082,9 @@ async def run_conversation_turn(
         )
 
 
-async def _generate_scene_summary(session_id: str, messages: dict[str, list[dict[str, Any]]]) -> str:
+async def _generate_scene_summary(
+    session_id: str, messages: dict[str, list[dict[str, Any]]], universe_id: Any = None
+) -> str:
     """Generate a 2-3 sentence narrative summary of the scene from the last few turns."""
     turns = messages.get(session_id, [])
     # Get last 10 turns, filter for player and gm
@@ -1100,8 +1104,10 @@ async def _generate_scene_summary(session_id: str, messages: dict[str, list[dict
     if _AGENTS_AVAILABLE:
         try:
             from monitor_agents.narrator.scene_recap import SceneRecapModule
+            from monitor_agents.utils.world_language import world_language
 
-            return await asyncio.to_thread(SceneRecapModule().forward, turns=history_text)
+            language = await world_language(universe_id)
+            return await asyncio.to_thread(SceneRecapModule().forward, turns=history_text, language=language)
         except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _generate_scene_summary)
             logger.warning("Failed to generate scene summary: %s", exc)
 

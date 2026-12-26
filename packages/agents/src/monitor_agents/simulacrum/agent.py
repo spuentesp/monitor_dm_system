@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,7 @@ from monitor_agents.simulacrum.simulacrum import (
     OpportunistSimulacrumSignature,
     RealistSimulacrumSignature,
 )
+from monitor_agents.utils.world_language import world_language
 from monitor_agents.utils.world_now import describe_world
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,7 @@ class SimulacrumAgent(BaseAgent):
         rows = [row for row in (world if isinstance(world, list) else []) if isinstance(row, dict) and row.get("name")]
         world_state = describe_world(rows) or "unknown"
 
+        language = await world_language(universe_id)
         events_str = json.dumps(recent_high_impact_events, indent=2, default=str)
         time_str = current_time.isoformat()
 
@@ -98,23 +101,26 @@ class SimulacrumAgent(BaseAgent):
                 )
 
                 try:
-                    # 1. Get Opportunist proposal
-                    opp_res = self._opportunist(
-                        current_time=time_str,
-                        high_impact_events=events_str,
-                        faction_name=owner_name,
-                        faction_agenda=agenda_context,
-                        world_state=world_state,
-                    )
+                    # 1-2. The Opportunist and the Realist do not read each
+                    # other: they propose side by side (M-36).
+                    proposal_inputs = {
+                        "current_time": time_str,
+                        "high_impact_events": events_str,
+                        "faction_name": owner_name,
+                        "faction_agenda": agenda_context,
+                        "world_state": world_state,
+                        "language": language,
+                    }
 
-                    # 2. Get Realist proposal
-                    real_res = self._realist(
-                        current_time=time_str,
-                        high_impact_events=events_str,
-                        faction_name=owner_name,
-                        faction_agenda=agenda_context,
-                        world_state=world_state,
-                    )
+                    def _propose(member: Any) -> Any:
+                        # Each thread opens its own model context.
+                        with dspy_context_for("simulacrum", ModelRole.HEAVY):
+                            return member(**proposal_inputs)
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        opp_future = pool.submit(_propose, self._opportunist)
+                        real_future = pool.submit(_propose, self._realist)
+                        opp_res, real_res = opp_future.result(), real_future.result()
 
                     # 3. Reconcile
                     final_res = self._reconciler(
@@ -123,6 +129,7 @@ class SimulacrumAgent(BaseAgent):
                         opportunist_move=opp_res.proposed_move,
                         realist_move=real_res.proposed_move,
                         world_tone=world_tone,
+                        language=language,
                     )
 
                     # 4. Create specialized clock-advance proposal
