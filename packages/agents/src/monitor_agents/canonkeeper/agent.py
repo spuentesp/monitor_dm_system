@@ -3278,7 +3278,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             from monitor_agents.loops.story_loop import StoryLoop, StoryState
 
             values = await StoryLoop(story_id=UUID(str(story_id)), universe_id=UUID(str(universe_id))).load_checkpoint_state()
-            return StoryState.model_validate(values).in_game_time if values else None
+            return StoryState.model_validate(values).known_time if values else None
         except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _story_clock)
             logger.warning("Story %s: its clock could not be read: %s", story_id, exc)
             return None

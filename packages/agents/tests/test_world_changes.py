@@ -675,7 +675,12 @@ async def test_a_scene_with_no_clock_of_its_own_is_dated_by_the_storys_clock() -
     assert proposal is not None
     clock = datetime(1000, 1, 4, 9, 30, tzinfo=UTC)
     universe, story = str(uuid4()), str(uuid4())
-    checkpoint = {"story_id": story, "universe_id": universe, "in_game_time": clock.isoformat()}
+    checkpoint = {
+        "story_id": story,
+        "universe_id": universe,
+        "in_game_time": clock.isoformat(),
+        "in_game_time_source": "model",
+    }
     with patch(
         "monitor_agents.loops.story_loop.StoryLoop.load_checkpoint_state", new=AsyncMock(return_value=checkpoint)
     ):
@@ -804,3 +809,13 @@ async def test_a_books_fact_is_linked_to_the_entities_it_names() -> None:
     }
     await keeper._commit_fact(MagicMock(), str(uuid4()), proposal, None, MagicMock(spec=CanonKeeperVerdict))
     assert world.facts[-1]["entity_ids"] == ["v", "m"]
+
+
+def test_a_clock_not_yet_seeded_gives_no_date() -> None:
+    """DL-14: an unseeded story clock is a placeholder; live, facts were dated 1000-01-01 noon."""
+    from monitor_agents.loops.story_loop import StoryState
+
+    unseeded = StoryState(story_id=uuid4(), universe_id=uuid4())
+    assert unseeded.known_time is None
+    seeded = unseeded.model_copy(update={"in_game_time_source": "model"})
+    assert seeded.known_time == seeded.in_game_time

@@ -654,7 +654,8 @@ async def load_context(state: SceneState) -> dict[str, Any]:
     # changes nothing the Narrator sees.
     persisted_story_state = await _load_story_state(state)
     story_state = persisted_story_state or state.story_state
-    in_game_time = story_state.in_game_time if story_state is not None else None
+    # A clock not yet seeded is a placeholder, not a date: facts were dated 1000-01-01.
+    in_game_time = story_state.known_time if story_state is not None else None
     # A flashback keeps the time the scene was written for; every other
     # scene runs at the story's clock.
     if time_ref is None:
@@ -1748,7 +1749,7 @@ async def complete_current_scene(state: SceneState) -> dict[str, Any]:
     # scene writes.
     scene_time: datetime | None = state.time_ref
     if state.story_state and scene_time is None:
-        scene_time = state.story_state.in_game_time
+        scene_time = state.story_state.known_time
 
     # 1. Persist any remaining memories (belt-and-suspenders)
     if state.memories_to_persist and state.actor_id:
@@ -1852,7 +1853,7 @@ async def complete_current_scene(state: SceneState) -> dict[str, Any]:
             "in_game_time": new_time,
             "scenes_completed": state.story_state.scenes_completed + 1,
         }
-        if scene_time is None:
+        if scene_time is None and state.story_state.known_time is not None:
             scene_time = new_time
 
     # 3. Stamp the scene's in-game time on the proposals. CanonKeeper writes

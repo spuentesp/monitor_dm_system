@@ -76,6 +76,11 @@ class StoryState(BaseModel):
         ),
     )
     world_ticks: int = Field(default=0, description="Total number of regional/global simulation steps.")
+
+    @property
+    def known_time(self) -> datetime | None:
+        """The in-game time, once the story has been given one; the default is no date (DL-14)."""
+        return self.in_game_time if self.in_game_time_source is not None else None
     last_scene_duration_minutes: int = Field(default=0, description="Minutes passed in the last scene.")
 
     # Narrative context
