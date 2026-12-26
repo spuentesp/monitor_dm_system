@@ -31,6 +31,8 @@ import { PlayMessageBubble } from "./PlayMessageBubble";
 import { usePlaySession } from "./hooks/usePlaySession";
 import { usePlaySocket } from "./hooks/usePlaySocket";
 import { usePlaySuggestions } from "./hooks/usePlaySuggestions";
+import { useWorldAdvance } from "./hooks/useWorldAdvance";
+import { WorldAdvanceNotice } from "./WorldAdvanceNotice";
 import { buildQuickStartPayload } from "./quickStart";
 import { friendlyTurnFailure, quotaMessageFor } from "./quota";
 import { wrapOutgoingMessageForOoc } from "./playConsoleHelpers";
@@ -77,6 +79,8 @@ export default function PlayConsole() {
   const [chatMode, setChatMode] = useState<"ic" | "ooc">("ic");
   const [showRecap, setShowRecap] = useState(false);
   const [endingScene, setEndingScene] = useState(false);
+  // M-36: the scene that ended, while the world moves after it.
+  const [worldWatchedFor, setWorldWatchedFor] = useState<string | null>(null);
   // Phone-width drawers (UX-6): sessions below md, side panels below xl.
   const [showSessions, setShowSessions] = useState(false);
   const [showPanels, setShowPanels] = useState(false);
@@ -134,6 +138,8 @@ export default function PlayConsole() {
     chatApi
       .endScene(activeSessionId)
       .then(() => {
+        setWorldWatchedFor(activeSessionId);
+        qc.invalidateQueries({ queryKey: PLAY_KEYS.world(activeSessionId) });
         qc.invalidateQueries({ queryKey: PLAY_KEYS.messages(activeSessionId) });
         qc.invalidateQueries({ queryKey: PLAY_KEYS.state(activeSessionId) });
         qc.invalidateQueries({ queryKey: PLAY_KEYS.sessions });
@@ -149,6 +155,8 @@ export default function PlayConsole() {
       })
       .finally(() => setEndingScene(false));
   };
+
+  const worldMove = useWorldAdvance(activeSessionId, worldWatchedFor === activeSessionId);
 
   // ─── Composer send options ──────────────────────────────────────
   const sendOptions = useMemo(() => {
@@ -306,7 +314,7 @@ export default function PlayConsole() {
             skipPending={skipPreplay.isPending}
             onBeginStory={() => beginStory.mutate()}
             beginPending={beginStory.isPending}
-            endingScene={endingScene}
+            endingScene={endingScene || worldMove?.status === "advancing"}
             onEndScene={handleEndScene}
             onToggleSessions={() => setShowSessions((v) => !v)}
             sessionsOpen={showSessions}
@@ -315,6 +323,7 @@ export default function PlayConsole() {
           />
 
           {activeSessionId && <ConnectionBanner status={socketStatus} />}
+          <WorldAdvanceNotice world={worldMove} />
           <AdminReplacedModelNotice />
 
           {!activeSessionId && !showSetup && (

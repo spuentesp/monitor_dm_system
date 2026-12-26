@@ -2216,3 +2216,11 @@ export interface MarketplaceImportResult {
   counts: Record<string, number> | null;
   error_count: number;
 }
+
+/** M-36: whether the world is still moving after the last scene. */
+export interface WorldStatus {
+  status: "advancing" | "ready" | "failed";
+  phase?: string | null;
+  scene_id?: string | null;
+  error?: string | null;
+}

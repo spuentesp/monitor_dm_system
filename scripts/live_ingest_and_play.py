@@ -298,7 +298,7 @@ def play(run: IngestRun, judge: Any, book: bool = False) -> None:
 
     print("4. end the scene", flush=True)
     started = time.time()
-    ended = run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), started)
+    ended = run.end_scene(session)
     meta = ended.get("metadata") or {}
     run.check("the scene ends", (meta.get("type"), meta.get("scene_status")) == ("end_scene", "completed"), ended)
     listed = next(s for s in run.client.get("/api/chat").json() if s["id"] == session)
@@ -353,13 +353,21 @@ def main() -> int:
                 print(f"  CRASH {type(exc).__name__}: {exc}", flush=True)
             for name, ok, _ in run.checks:
                 totals[name].append(ok)
-            # Only what a model wrote: the end-of-scene notice is a fixed English string.
-            told = [t for t in run.transcript if t["gm"] and (t.get("meta") or {}).get("type") != "end_scene"]
+            # Every text the player reads; a scene now ends with the model's own recap.
+            told = [t for t in run.transcript if t["gm"]]
             mixed = [t for t in told if FOREIGN.search(t["gm"])]
             print(f"  note: {len(mixed)}/{len(told)} texts mix languages", flush=True)
+            by_source = run.language_by_source() if run.universe else {}
+            print(f"  note: mixed by source {by_source}", flush=True)
             if args.out:
                 args.out.mkdir(parents=True, exist_ok=True)
-                record = {"universe": run.universe, "checks": run.checks, "transcript": run.transcript}
+                record = {
+                    "universe": run.universe,
+                    "checks": run.checks,
+                    "transcript": run.transcript,
+                    "waits": run.waits,
+                    "language_by_source": by_source,
+                }
                 path = args.out / f"ingest-{int(time.time())}-{number}.json"
                 path.write_text(json.dumps(record, ensure_ascii=False, indent=1, default=str))
 

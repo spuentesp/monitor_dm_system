@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -658,6 +659,16 @@ class StoryLoop:
             # A story that has never been given a clock gets one now.
             run_state = await self._seed_in_game_time(run_state)
 
+            # Where the time goes after a scene, step by step (M-36).
+            clock = time.monotonic()
+            steps: dict[str, float] = {}
+
+            def lap(step: str) -> None:
+                nonlocal clock
+                now = time.monotonic()
+                steps[step] = round(now - clock, 1)
+                clock = now
+
             # Step 1: Run world simulation (advances the in-game clock)
             scene_start_time = run_state.in_game_time
             world_update: dict[str, Any] = {}
@@ -670,6 +681,7 @@ class StoryLoop:
                     scene_id,
                     exc_info=True,
                 )
+            lap("simulation_s")
             scene_end_time = run_state.in_game_time
             if scene_end_time <= scene_start_time:
                 scene_end_time = scene_start_time + timedelta(minutes=duration)
@@ -696,6 +708,7 @@ class StoryLoop:
                     self.universe_id,
                 )
             run_state = run_state.model_copy(update={"world_moves": agenda_moves})
+            lap("agendas_s")
 
             # Step 3: The ledger entry for the scene that just ended. It is
             # written before the arc is judged, because the arc is judged
@@ -709,6 +722,7 @@ class StoryLoop:
             )
             if ledger_entry:
                 run_state = run_state.model_copy(update={"ledger_entries": [*run_state.ledger_entries, ledger_entry]})
+            lap("ledger_s")
 
             if story_complete:
                 await finalize_story(run_state)
@@ -726,6 +740,7 @@ class StoryLoop:
             # Step 4: Evaluate arc
             arc_update = await evaluate_arc(run_state)
             run_state = run_state.model_copy(update=arc_update)
+            lap("arc_s")
 
             # P-21: Progression Phase
             # Trigger progression if we are in resolution phase or a downtime scene just ended
@@ -765,6 +780,8 @@ class StoryLoop:
 
             # Step 5: Create next scene via transition
             transition_update = await transition_scene(run_state)
+            lap("next_scene_s")
+            logger.info("Scene %s: the story advanced in %s", scene_id, steps)
             checkpoint_state = {**run_state.model_dump(), **transition_update}
             await compiled.aupdate_state(
                 config,  # type: ignore[arg-type]

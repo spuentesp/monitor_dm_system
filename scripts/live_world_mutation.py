@@ -93,6 +93,7 @@ class Run:
         self.post("/api/auth/login", {"login": login, "password": password})
         self.checks: list[tuple[str, bool, str]] = []
         self.transcript: list[dict[str, Any]] = []
+        self.waits: list[dict[str, Any]] = []
         self.universe = ""
 
     def post(self, path: str, body: Any = None, expect: int | None = None, **params: Any) -> Any:
@@ -118,6 +119,43 @@ class Run:
             {"player": text, "gm": message.get("content"), "meta": message.get("metadata"), "s": time.time() - started}
         )
         return message
+
+    def end_scene(self, session: str) -> dict[str, Any]:
+        """End the scene; the recap comes back at once, then wait for the world to move (M-36)."""
+        started = time.time()
+        ended = self.heard("(fin de escena)", self.post(f"/api/chat/{session}/end-scene"), started)
+        recap_s = time.time() - started
+        while True:
+            status = self.client.get(f"/api/chat/{session}/world").json()
+            if status.get("status") != "advancing" or time.time() - started > 900:
+                break
+            time.sleep(3)
+        self.waits.append({"recap_s": round(recap_s, 1), "world_s": round(time.time() - started, 1), **status})
+        print(f"  note: scene recap in {recap_s:.0f} s; world moved in {time.time() - started:.0f} s ({status.get('status')})", flush=True)
+        return ended
+
+    def language_by_source(self) -> dict[str, list[int]]:
+        """Texts that mix in another language, by who wrote them: [mixed, total] (P-8)."""
+        counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+
+        def count(source: str, text: str | None) -> None:
+            if text:
+                counts[source][0] += bool(FOREIGN.search(text))
+                counts[source][1] += 1
+
+        for turn in self.transcript:
+            kind = (turn.get("meta") or {}).get("type") or "turn"
+            source = {"end_scene": "recap"}.get(kind, "opening" if turn["player"] == "(inicio)" else "narration")
+            count(source, turn.get("gm"))
+        for row in self.rows("MATCH (f:Fact {universe_id: $u}) RETURN f.statement AS s, f.properties AS p"):
+            props = str(row["p"] or "")
+            source = (
+                "off-screen moves" if "agenda_id" in props
+                else "play facts" if "scene:" in props or "turn:" in props
+                else "world facts"
+            )
+            count(source, row["s"])
+        return dict(counts)
 
     # -- the world, as stored ------------------------------------------------
     def rows(self, query: str) -> list[dict[str, Any]]:
@@ -201,7 +239,7 @@ def play(run: Run, judge: Any) -> None:
 
     print("3. end the scene", flush=True)
     started = time.time()
-    ended = run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), started)
+    ended = run.end_scene(session)
     meta = ended.get("metadata") or {}
     run.check("the scene ends", (meta.get("type"), meta.get("scene_status")) == ("end_scene", "completed"), ended)
     edges = run.edges()
@@ -241,7 +279,7 @@ def play(run: Run, judge: Any) -> None:
     answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
     still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
     run.check("and it is still so in the next scene", still == did_burn, why)
-    run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), time.time())
+    run.end_scene(session)
     run.check("the world moves again after it", len(run.offscreen()) > len(offscreen), run.offscreen())
 
     print("5. ask the GM assistant", flush=True)
@@ -359,14 +397,22 @@ def main() -> int:
                 print(f"  CRASH {type(exc).__name__}: {exc}", flush=True)
             for name, ok, _ in run.checks:
                 totals[name].append(ok)
-            # Only what a model wrote: the end-of-scene notice is a fixed English string.
-            told = [t for t in run.transcript if t["gm"] and (t.get("meta") or {}).get("type") != "end_scene"]
+            # Every text the player reads; a scene now ends with the model's own recap.
+            told = [t for t in run.transcript if t["gm"]]
             mixed = [t for t in told if FOREIGN.search(t["gm"])]
             slowest = max((t["s"] for t in run.transcript), default=0)
             print(f"  note: {len(mixed)}/{len(told)} texts mix languages; slowest step {slowest:.0f} s", flush=True)
+            by_source = run.language_by_source() if run.universe else {}
+            print(f"  note: mixed by source {by_source}", flush=True)
             if args.out:
                 args.out.mkdir(parents=True, exist_ok=True)
-                record = {"universe": run.universe, "checks": run.checks, "transcript": run.transcript}
+                record = {
+                    "universe": run.universe,
+                    "checks": run.checks,
+                    "transcript": run.transcript,
+                    "waits": run.waits,
+                    "language_by_source": by_source,
+                }
                 path = args.out / f"run-{int(time.time())}-{number}.json"
                 path.write_text(json.dumps(record, ensure_ascii=False, indent=1, default=str))
 

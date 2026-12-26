@@ -643,6 +643,119 @@ def get_conversation_loop(session_id: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
+# The world advancing after a scene, by session (M-36): one task each.
+_WORLD_ADVANCES: dict[str, asyncio.Task[dict[str, Any]]] = {}
+
+
+async def _close_scene(session: dict[str, Any], scene_id: str, summary: str, metadata: dict[str, Any]) -> None:
+    """Store the recap and mark the scene completed."""
+    # Task 7: persist the recap so the next scene's opening can render it.
+    session["last_scene_summary"] = summary
+    if _DB_READERS_AVAILABLE:
+        await run_sync_read(mongodb_update_scene, uuid.UUID(scene_id), SceneUpdate(status="completed", summary=summary))
+    metadata["scene_status"] = "completed"
+    metadata["scene_summary"] = summary
+
+
+async def _advance_world(
+    session_id: str,
+    session: dict[str, Any],
+    scene_id: str,
+    story_id: str,
+    db_save_session: Any,
+    *,
+    save: bool = True,
+) -> dict[str, Any]:
+    """Move the world after a scene and open the next one (P-1, M-36).
+
+    Returns what changed for the session: the next scene, or the story's end.
+    A failure leaves the scene ended and says so in ``world_status``.
+    """
+    started = time.monotonic()
+    meta: dict[str, Any] = {}
+    try:
+        story_loop = StoryLoop(
+            story_id=uuid.UUID(story_id),
+            universe_id=uuid.UUID(session["universe_id"]),
+            owner_id=session.get("owner_id"),
+        )
+        story_result = await story_loop.complete_current_scene(
+            scene_id=uuid.UUID(scene_id),
+            outcome={"total_minutes_passed": 60},  # default 1-hour scene
+        )
+
+        # Task 8: memory hygiene — drop stale, low-importance, never-recalled
+        # memories. Best-effort; failure must not break scene transition.
+        try:
+            from functools import partial
+
+            from monitor_data.tools.mongodb_tools import mongodb_forget_stale_memories
+
+            forget_count = await anyio.to_thread.run_sync(
+                partial(mongodb_forget_stale_memories, story_id=uuid.UUID(story_id))
+            )
+            if forget_count:
+                logger.info("run_end_scene: forgot %d stale memories", forget_count)
+        except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in _advance_world)
+            logger.warning("run_end_scene: memory hygiene failed: %s", exc)
+
+        if story_result.get("current_scene_id"):
+            new_scene_id = str(story_result["current_scene_id"])
+            session["scene_id"] = new_scene_id
+            session["phase"] = "active_play"
+            meta.update(next_scene_id=new_scene_id, scene_transition=True, scene_loop_reset=True)
+            # Invalidate the cached SceneLoop so next turn creates a fresh one
+            _SCENE_LOOPS.pop(session_id, None)
+
+        if story_result.get("story_complete"):
+            session["phase"] = "completed"
+            meta.update(story_complete=True, scene_loop_reset=True)
+            _SCENE_LOOPS.pop(session_id, None)
+        session["world_status"] = "ready"
+        session.pop("world_error", None)
+    except Exception as exc:  # noqa: BLE001  # reason: the scene stays ended and the player is told (in _advance_world)
+        logger.exception("The world could not advance (session=%s): %s", session_id, exc)
+        session["world_status"] = "failed"
+        session["world_error"] = str(exc)
+    meta["world_status"] = session["world_status"]
+    session["last_world_advance"] = {**meta, "seconds": round(time.monotonic() - started, 1)}
+    logger.info("world advance (session=%s): %s", session_id, session["last_world_advance"])
+    if save:
+        db_save_session(session)
+    return meta
+
+
+async def await_world_advance(session_id: str, session: dict[str, Any], db_save_session: Any) -> None:
+    """Wait for the world to finish moving before the next turn reads it (M-36).
+
+    A move lost to a restart is run again here, so a scene never opens on a
+    world that has not caught up.
+    """
+    task = _WORLD_ADVANCES.get(session_id)
+    if task is not None:
+        try:
+            await asyncio.shield(task)
+        finally:
+            if task.done():
+                _WORLD_ADVANCES.pop(session_id, None)
+        return
+    if session.get("world_status") == "advancing" and session.get("scene_id") and session.get("story_id"):
+        await _advance_world(session_id, session, str(session["scene_id"]), str(session["story_id"]), db_save_session)
+
+
+def world_status(session_id: str, session: dict[str, Any]) -> dict[str, Any]:
+    """Where the world's move after the last scene stands, for the UI."""
+    task = _WORLD_ADVANCES.get(session_id)
+    status = "advancing" if task is not None and not task.done() else session.get("world_status") or "ready"
+    return {
+        "status": status,
+        "phase": session.get("phase"),
+        "scene_id": session.get("scene_id"),
+        "error": session.get("world_error") if status == "failed" else None,
+        "last": session.get("last_world_advance"),
+    }
+
+
 async def run_end_scene(
     session_id: str,
     session: dict[str, Any],
@@ -652,10 +765,15 @@ async def run_end_scene(
     db_save_session: Any,
     db_load_messages: Any,
     bootstrap_story_scene: Any,
+    background: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """
     Force scene completion: canonize pending proposals, advance StoryLoop,
     and prepare the next scene for play.
+
+    With ``background``, it returns once the scene is canonized and its recap
+    written; the world advances in a task whose state ``world_status`` reads,
+    and ``await_world_advance`` waits for it before the next turn.
     """
     scene_id: str | None = session.get("scene_id")
     story_id: str | None = session.get("story_id")
@@ -713,71 +831,35 @@ async def run_end_scene(
 
         # Advance the story: world simulation + new scene creation
         if StoryLoop is not None:
-            story_loop = StoryLoop(
-                story_id=uuid.UUID(story_id),
-                universe_id=uuid.UUID(session["universe_id"]),
-                owner_id=session.get("owner_id"),
-            )
-            outcome = {"total_minutes_passed": 60}  # default 1-hour scene
-            # The recap reads only the messages: it is written while the world
-            # moves, not after (M-36). Both are model calls.
-            story_result, summary = await asyncio.gather(
-                story_loop.complete_current_scene(
-                    scene_id=uuid.UUID(scene_id),
-                    outcome=outcome,
-                ),
-                _generate_scene_summary(session_id, messages),
-            )
-
-            timings["world_and_recap_s"] = round(time.monotonic() - started - timings["canonize_s"], 1)
-
-            # Mark scene as completed
-            # Task 7: persist the recap so the next scene's opening can render it.
-            session["last_scene_summary"] = summary
-            if _DB_READERS_AVAILABLE:
-                await run_sync_read(
-                    mongodb_update_scene,
-                    uuid.UUID(scene_id),
-                    SceneUpdate(status="completed", summary=summary),
+            if background:
+                # The player gets the recap now; the world moves while they
+                # read it, and their next turn waits for it (M-36, P-1).
+                recap_started = time.monotonic()
+                summary = await _generate_scene_summary(session_id, messages)
+                timings["recap_s"] = round(time.monotonic() - recap_started, 1)
+                await _close_scene(session, scene_id, summary, metadata)
+                session["world_status"] = "advancing"
+                metadata["world_status"] = "advancing"
+                db_save_session(session)
+                _WORLD_ADVANCES[session_id] = asyncio.create_task(
+                    _advance_world(session_id, session, scene_id, story_id, db_save_session)
                 )
-
-            metadata["scene_status"] = "completed"
-            metadata["scene_summary"] = summary
-
-            # Task 8: memory hygiene — drop stale, low-importance, never-recalled
-            # memories. Best-effort; failure must not break scene transition.
-            try:
-                from functools import partial
-                from monitor_data.tools.mongodb_tools import mongodb_forget_stale_memories
-
-                forget_count = await anyio.to_thread.run_sync(
-                    partial(mongodb_forget_stale_memories, story_id=uuid.UUID(story_id))
+                narrative = summary
+            else:
+                # The recap reads only the messages: it is written while the world
+                # moves, not after (M-36). Both are model calls.
+                world_meta, summary = await asyncio.gather(
+                    _advance_world(session_id, session, scene_id, story_id, db_save_session, save=False),
+                    _generate_scene_summary(session_id, messages),
                 )
-                if forget_count:
-                    logger.info("run_end_scene: forgot %d stale memories", forget_count)
-            except Exception as exc:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in run_end_scene)
-                logger.warning("run_end_scene: memory hygiene failed: %s", exc)
-
-            if story_result.get("current_scene_id"):
-                new_scene_id = str(story_result["current_scene_id"])
-                session["scene_id"] = new_scene_id
-                session["phase"] = "active_play"
-                metadata["next_scene_id"] = new_scene_id
-                metadata["scene_transition"] = True
-                narrative += "\n\nThe world has moved forward. A new scene awaits."
-
-                # Invalidate the cached SceneLoop so next turn creates a fresh one
-                _SCENE_LOOPS.pop(session_id, None)
-                metadata["scene_loop_reset"] = True
-
-            if story_result.get("story_complete"):
-                session["phase"] = "completed"
-                metadata["story_complete"] = True
-                narrative += "\n\nThe story has reached its conclusion."
-                _SCENE_LOOPS.pop(session_id, None)
-                metadata["scene_loop_reset"] = True
-
-            db_save_session(session)
+                timings["world_and_recap_s"] = round(time.monotonic() - started - timings["canonize_s"], 1)
+                await _close_scene(session, scene_id, summary, metadata)
+                metadata.update(world_meta)
+                if world_meta.get("scene_transition"):
+                    narrative += "\n\nThe world has moved forward. A new scene awaits."
+                if world_meta.get("story_complete"):
+                    narrative += "\n\nThe story has reached its conclusion."
+                db_save_session(session)
         # Where the wait goes when a scene ends (M-36).
         logger.info("run_end_scene timings (session=%s): %s total=%.1fs", session_id, timings, time.monotonic() - started)
     except Exception as exc:
