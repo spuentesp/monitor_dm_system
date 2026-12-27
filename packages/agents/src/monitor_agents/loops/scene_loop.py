@@ -28,7 +28,7 @@ import contextlib
 import functools
 import logging
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -810,10 +810,11 @@ async def load_context(state: SceneState) -> dict[str, Any]:
     prior_facts = [
         f
         for f in state.established_facts
-        if f not in state.director_notes and not f.startswith((WORLD_NOW, WORLD_LAWS))
+        if f not in state.director_notes and not f.startswith((WORLD_NOW, WORLD_LAWS, WORLD_LORE))
     ]
     world_now = await _world_now(universe_id)
     world_laws = await _world_laws(universe_id)
+    world_lore = await _world_lore(universe_id, time_ref)
     known = {*state.director_notes, *prior_facts}
 
     updates: dict[str, Any] = {
@@ -839,6 +840,7 @@ async def load_context(state: SceneState) -> dict[str, Any]:
             *[stmt for stmt in canon_statements if stmt not in known],
             # Last, because the Narrator keeps the most recent facts, and the
             # GM only the last 20: a book's laws fell out behind its facts.
+            *([world_lore] if world_lore else []),
             *([world_laws] if world_laws else []),
             *([world_now] if world_now else []),
         ],
@@ -982,6 +984,9 @@ async def run_combat_node(state: SceneState) -> dict[str, Any]:
 
 WORLD_NOW = "WORLD NOW"
 WORLD_LAWS = "LAWS OF THIS WORLD"
+WORLD_LORE = "THE SETTING AS IT STANDS"
+_LORE_PAGE = 100
+_LORE_CAP = 200
 
 
 async def _world_now(universe_id: Any) -> str:
@@ -1037,6 +1042,59 @@ async def _world_laws(universe_id: Any) -> str:
     if not laws:
         return ""
     return f"{WORLD_LAWS} (they hold unless play changes them; breaking one has consequences): " + " | ".join(laws)
+
+
+async def _world_lore(universe_id: Any, time_ref: Any = None) -> str:
+    """What the setting's source establishes and still holds, in one line, every turn (P-8, I-4).
+
+    A book's law or currency is stored as an axiom in one ingestion and as a
+    fact in another. Only axioms reached the GM, with the 8 newest canon
+    facts, so a curfew or a coin stored as a fact never did. The source's
+    facts are chosen by their authority, never by their kind or words, and
+    only the ones that still hold: a thing taken in play is no longer where
+    the book left it.
+    """
+    if not universe_id:
+        return ""
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_data.schemas.base import Authority
+    from monitor_data.schemas.facts import FactFilter
+    from monitor_data.tools.neo4j_tools import neo4j_list_facts
+    from monitor_data.tools.temporal_tools.fact_expiration import get_current_facts
+
+    rows: list[dict[str, Any]] = []
+    try:
+        for offset in range(0, _LORE_CAP, _LORE_PAGE):
+            page: list[Any] = await run_sync_read(
+                neo4j_list_facts,
+                FactFilter(
+                    universe_id=UUID(str(universe_id)),
+                    canon_level="canon",
+                    authority=Authority.SOURCE,
+                    limit=_LORE_PAGE,
+                    offset=offset,
+                ),
+            )
+            rows.extend(fact.model_dump(mode="json") for fact in page or [])
+            if len(page or []) < _LORE_PAGE:
+                break
+    except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the setting (in _world_lore)
+        logger.warning("load_context: the setting's facts could not be read: %s", exc)
+        return ""
+    if len(rows) >= _LORE_CAP:
+        logger.warning(
+            "load_context: the setting has %d facts or more; the GM gets the newest %d, older ones need the "
+            "knowledge index",
+            _LORE_CAP,
+            _LORE_CAP,
+        )
+    check_time = time_ref if isinstance(time_ref, datetime) else datetime.now(UTC)
+    current = get_current_facts(rows, check_time)
+    lore = [str(fact.get("statement") or "").strip() for fact in current]
+    lore = [line for line in lore if line]
+    if not lore:
+        return ""
+    return f"{WORLD_LORE} (what the setting's source establishes, as it still holds): " + " | ".join(lore)
 
 
 async def _world_change_proposals(

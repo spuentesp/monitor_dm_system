@@ -419,6 +419,10 @@ def neo4j_list_facts(filters: FactFilter | None = None) -> list[FactResponse]:
         where_clauses.append("f.scope = $scope")
         params["scope"] = filters.scope.value
 
+    if filters.authority:
+        where_clauses.append("f.authority = $authority")
+        params["authority"] = filters.authority.value
+
     # Handle entity filter separately
     if filters.entity_id:
         # When filtering by entity, we need to match the INVOLVES relationship

@@ -1610,3 +1610,34 @@ def test_create_fact_invalid_replaces(
 
     with pytest.raises(ValueError, match="Fact to replace .* not found"):
         neo4j_create_fact(params)
+
+
+@patch("monitor_data.tools.neo4j_tools.facts.get_neo4j_client")
+def test_list_facts_by_authority(
+    mock_get_client: Mock,
+    mock_neo4j_client: Mock,
+    fact_data: dict[str, Any],
+):
+    """The setting's facts are listed by their authority (P-8, I-4)."""
+    mock_get_client.return_value = mock_neo4j_client
+    mock_neo4j_client.execute_read.return_value = []
+
+    neo4j_list_facts(FactFilter(authority=Authority.SOURCE))
+
+    query, params = mock_neo4j_client.execute_read.call_args.args
+    assert "f.authority = $authority" in query
+    assert params["authority"] == "source"
+
+
+@patch("monitor_data.tools.neo4j_tools.facts.get_neo4j_client")
+def test_list_facts_without_authority_does_not_filter_by_it(
+    mock_get_client: Mock,
+    mock_neo4j_client: Mock,
+):
+    mock_get_client.return_value = mock_neo4j_client
+    mock_neo4j_client.execute_read.return_value = []
+
+    neo4j_list_facts(FactFilter())
+
+    query, params = mock_neo4j_client.execute_read.call_args.args
+    assert "authority" not in query and "authority" not in params
