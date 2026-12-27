@@ -450,33 +450,30 @@ def _entity(entity_id, universe_id):
     )
 
 
-def test_list_universe_relationships_filters_to_universe():
-    from monitor_data.schemas.entities import EntityListResponse
+def test_list_universe_relationships_scopes_and_pages_in_the_query():
+    """The universe, page and total come from the scoped query (DL-14, M-8).
+
+    Filtering after a global read used to lose this world's relationships
+    once other worlds filled the first 1000.
+    """
     from monitor_data.schemas.relationships import RelationshipListResponse
 
     uni = uuid4()
-    a, b, outsider = uuid4(), uuid4(), uuid4()
-    with (
-        patch(f"{ENT_TOOLS}.neo4j_list_entities") as mock_entities,
-        patch(f"{REL_TOOLS}.neo4j_list_relationships") as mock_rels,
-    ):
-        mock_entities.return_value = EntityListResponse(
-            entities=[_entity(a, uni), _entity(b, uni)], total=2, limit=1000, offset=0
-        )
+    a, b = uuid4(), uuid4()
+    with patch(f"{REL_TOOLS}.neo4j_list_relationships") as mock_rels:
         mock_rels.return_value = RelationshipListResponse(
-            relationships=[
-                _relationship(from_entity_id=a, to_entity_id=b),
-                _relationship(relationship_id="7", from_entity_id=a, to_entity_id=outsider),
-            ],
-            total=2,
-            limit=1000,
-            offset=0,
+            relationships=[_relationship(from_entity_id=a, to_entity_id=b)],
+            total=1201,
+            limit=1,
+            offset=1200,
         )
-        resp = client.get(f"{BASE}/universes/{uni}/relationships")
+        resp = client.get(f"{BASE}/universes/{uni}/relationships", params={"limit": 1, "offset": 1200})
     assert resp.status_code == 200
+    sent = mock_rels.call_args.args[0]
+    assert sent.universe_id == uni
+    assert (sent.limit, sent.offset) == (1, 1200)
     body = resp.json()
-    # the edge touching an entity outside the universe is dropped
-    assert body["total"] == 1
+    assert body["total"] == 1201
     assert {r["relationship_id"] for r in body["relationships"]} == {"42"}
 
 

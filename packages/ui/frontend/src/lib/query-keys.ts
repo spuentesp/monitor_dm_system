@@ -28,6 +28,7 @@ export const PLAY_KEYS = {
   personas: ["play-personas"] as const,
   characterTemplates: ["play-character-templates"] as const,
   recap: (sessionId: string) => ["session-recap", sessionId] as const,
+  world: (sessionId: string | null) => ["play-world-status", sessionId] as const,
 };
 
 export const SETTINGS_KEYS = {

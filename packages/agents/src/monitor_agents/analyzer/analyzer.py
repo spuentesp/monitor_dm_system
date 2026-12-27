@@ -1438,6 +1438,40 @@ class SectionClassifierModule(_AnalyzerModule):
 # =============================================================================
 
 
+class IndividualsSignature(dspy.Signature):  # type: ignore[misc]
+    """Which of these are one particular someone or something of the world?
+
+    An individual is one named person, place, group or thing that exists once
+    in this world: "Odila Marn", "the Black Lighthouse", "the Thieves' Guild of
+    Ravenport", "the Salt Dagger". A kind is a category many could belong to:
+    "Captain", "Lighthouse", "Vampire Clan", "Ceremonial Dagger". A species,
+    creature, coin or material is a kind even when its name is capitalised
+    ("Mist Eel", "Copper Scales").
+    """
+
+    entities: str = dspy.InputField(desc="One per line: '<name> | <entity_type> | <description>'.")
+    individuals: list[str] = dspy.OutputField(desc="The names, exactly as given, of the individuals.")
+
+
+apply_fiction_preamble(IndividualsSignature)
+
+
+class IndividualsModule(dspy.Module):  # type: ignore[misc]
+    """Tells a book's named individuals from its kinds (I-4)."""
+
+    _role = ModelRole.HEAVY
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.judge = dspy.Predict(IndividualsSignature)
+
+    def forward(self, entities: str) -> Any:
+        # The runner calls it in a thread with no model of its own: live, every
+        # book's pass failed with "No LM is loaded".
+        with dspy_context_for("analyzer", self._role):
+            return self.judge(entities=entities)
+
+
 class BatchedExtractionSignature(dspy.Signature):  # type: ignore[misc]
     """
     Extract ALL structured knowledge from multiple document sections in one pass.

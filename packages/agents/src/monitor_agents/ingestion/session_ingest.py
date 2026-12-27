@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from pydantic import BaseModel, Field
 
 from monitor_agents.base import BaseAgent
@@ -84,6 +85,7 @@ class CaptureEntrySignature(dspy.Signature):  # type: ignore[misc]
     known_entities = dspy.InputField(desc="Canonical entity names known in this universe")
     open_threads = dspy.InputField(desc="Titles of currently open plot threads")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     participants: list[str] = dspy.OutputField(desc="Characters/NPCs who act or are clearly referenced in the entry")
     locations: list[str] = dspy.OutputField(desc="Places grounded in the entry text")
     candidate_facts: list[str] = dspy.OutputField(
@@ -110,7 +112,7 @@ class CaptureEntryModule(dspy.Module):  # type: ignore[misc]
         known_entities: list[str] | None = None,
         open_threads: list[str] | None = None,
     ) -> CaptureEntrySignature:
-        return self.analyzer(  # type: ignore[no-any-return]
+        return self.analyzer(language=language_for(),   # type: ignore[no-any-return]
             entry_text=entry_text,
             known_entities=known_entities or [],
             open_threads=open_threads or [],

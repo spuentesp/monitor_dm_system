@@ -96,3 +96,27 @@ def test_apply_without_any_story_leaves_the_stamp_off(stores):
     docs = _stamped_proposals(stores)
     assert docs
     assert all("story_id" not in d for d in docs)
+
+
+def test_a_books_individuals_enter_the_world_as_themselves(stores):
+    """I-4: a book's named people were committed as templates, and play made a second one."""
+    from monitor_data.schemas.knowledge_packs import ExtractedEntityArchetype
+
+    pack = mongodb_create_knowledge_pack(
+        KnowledgePackCreate(
+            name="port",
+            pack_type=KnowledgePackType.SETTING_SUPPLEMENT,
+            status=KnowledgePackStatus.READY,
+            entity_archetypes=[
+                ExtractedEntityArchetype(name="Odila Marn", entity_type="character", is_individual=True),
+                ExtractedEntityArchetype(name="Captain", entity_type="character"),
+            ],
+        )
+    )
+    mongodb_apply_knowledge_pack(pack.id, ApplyKnowledgePackRequest(multiverse_id=uuid4(), universe_id=uuid4()))
+    made = {
+        d["payload"]["name"]: d["payload"]["is_archetype"]
+        for d in _stamped_proposals(stores)
+        if d["proposal_type"] == "create_entity_archetype"
+    }
+    assert made == {"Odila Marn": False, "Captain": True}

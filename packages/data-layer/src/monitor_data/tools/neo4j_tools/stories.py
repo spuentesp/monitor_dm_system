@@ -244,6 +244,10 @@ def neo4j_update_story(story_id: UUID, params: StoryUpdate) -> StoryResponse:
         set_clauses.append("s.premise = $premise")
         update_params["premise"] = params.premise
 
+    if params.start_time_ref is not None:
+        set_clauses.append("s.start_time_ref = datetime($start_time_ref)")
+        update_params["start_time_ref"] = params.start_time_ref.isoformat()
+
     if params.status is not None:
         set_clauses.append("s.status = $status")
         update_params["status"] = params.status.value

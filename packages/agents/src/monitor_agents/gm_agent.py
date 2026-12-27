@@ -46,6 +46,9 @@ from typing import Any
 from uuid import UUID
 
 import dspy
+
+from monitor_agents.utils.language_rule import LANGUAGE_RULE
+from monitor_agents.utils.world_language import LANGUAGE_DESC, world_language
 import structlog
 
 from monitor_agents.base import BaseAgent
@@ -142,6 +145,8 @@ class _GMReActSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
+
     # ── Outputs ──
     intent_type: str = dspy.OutputField(
         desc=(
@@ -198,10 +203,14 @@ class _GMReActSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
     pushback_prompt: str = dspy.OutputField(
-        desc="If pushing back or clarifying, the message shown to the player. Empty string otherwise."
+        desc=(
+            "If pushing back or clarifying, the message shown to the player. Empty string otherwise. "
+            f"{LANGUAGE_RULE}"
+        )
     )
     narrative_draft: str = dspy.OutputField(
         desc=(
+            f"{LANGUAGE_RULE} "
             "First draft of the GM's narrative for this turn. The Narrator "
             "downstream will refine this for voice / pacing. Keep it short "
             "(2-4 paragraphs) and reactive to the player's specific action. "
@@ -246,6 +255,7 @@ class _GMSignatureExtract(dspy.Signature):  # type: ignore[misc]
     pushback_prompt: str = dspy.OutputField(desc="Final pushback_prompt.")
     narrative_draft: str = dspy.OutputField(
         desc=(
+            f"{LANGUAGE_RULE} "
             "Final narrative_draft. Preserve markup from the trajectory: "
             "*single asterisks* for actions, plain text for dialogue/prose, "
             "((double parentheses)) for OOC asides."
@@ -524,6 +534,7 @@ class GMAgent(BaseAgent):
             A ``GMVerdict``. Never raises.
         """
         established = list(established_facts or [])[-20:]
+        language = await world_language(scene_context.get("universe_id"))
         entities_text = "\n".join(
             f"- {e.get('name', '?')} ({e.get('entity_type', '?')})" for e in (scene_context.get("entities") or [])
         )
@@ -607,6 +618,7 @@ class GMAgent(BaseAgent):
                         upstream_action_context=upstream_action_json,
                         upstream_pending_roll=upstream_pending_json,
                         table_agreements=agreements_block,
+                        language=language,
                     )
 
             try:

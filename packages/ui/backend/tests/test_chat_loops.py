@@ -446,23 +446,21 @@ async def test_run_conversation_turn():
 
 @pytest.mark.asyncio
 @patch("monitor_ui.routers.chat_loops._AGENTS_AVAILABLE", True)
-@patch("monitor_agents.narrator.agent.Narrator")
-async def test_generate_scene_summary(MockNarrator):
-    mock_narrator = AsyncMock()
-    mock_narrator.generate_opening.return_value = "A summary."
-    MockNarrator.return_value = mock_narrator
+@patch("monitor_agents.narrator.scene_recap.SceneRecapModule")
+async def test_generate_scene_summary(MockRecap):
+    """P-8: the recap sums up the scene's own turns, not a fresh opening with nothing in it."""
+    MockRecap.return_value.forward.return_value = "Huyeron de la taberna."
 
-    msgs = {"s1": [{"role": "player", "content": "hi"}, {"role": "system", "content": "skip"}]}
+    msgs = {"s1": [{"role": "player", "content": "hi"}, {"role": "system", "content": "skip"}, {"role": "gm", "content": "ho"}]}
     resp = await _generate_scene_summary("s1", msgs)
-    assert resp == "A summary."
+    assert resp == "Huyeron de la taberna."
+    assert MockRecap.return_value.forward.call_args.kwargs["turns"] == "PLAYER: hi\nGM: ho"
 
-    msgs = {"s1": []}
-    resp = await _generate_scene_summary("s1", msgs)
-    assert resp == ""
+    assert await _generate_scene_summary("s1", {"s1": []}) == ""
 
-    mock_narrator.generate_opening.side_effect = Exception("failed")
-    resp = await _generate_scene_summary("s1", {"s1": [{"role": "player", "content": "hi"}]})
-    assert resp == "The scene concludes."
+    # A failed recap is left out, not replaced by a fixed English line.
+    MockRecap.return_value.forward.side_effect = Exception("failed")
+    assert await _generate_scene_summary("s1", {"s1": [{"role": "player", "content": "hi"}]}) == ""
 
 
 @pytest.mark.asyncio
@@ -658,7 +656,7 @@ async def test_generate_scene_summary_branches():
     msgs = {"s1": [{"role": "user", "content": "hi"}, {"role": "gm", "content": "hello"}]}
     with patch("monitor_ui.routers.chat_loops._AGENTS_AVAILABLE", False):
         resp = await _generate_scene_summary("s1", msgs)
-        assert resp == "The scene concludes."
+        assert resp == ""
 
 
 def test_cache_popping_exceptions():

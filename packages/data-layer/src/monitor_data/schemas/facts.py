@@ -157,6 +157,7 @@ class FactFilter(BaseModel):
     status: FactStatus | None = Field(default=FactStatus.ACTIVE)
     min_magnitude: int = Field(default=1, ge=1, le=10)
     scope: SimulationScope | None = None
+    authority: Authority | None = Field(default=None, description="Facts with this authority, e.g. from a source")
     limit: int = Field(default=30, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 

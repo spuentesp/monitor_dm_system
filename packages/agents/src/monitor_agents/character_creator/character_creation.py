@@ -29,6 +29,7 @@ character-creation-specific.
 from __future__ import annotations
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 
 class AttributeAssignmentSignature(dspy.Signature):  # type: ignore[misc]
@@ -120,6 +121,7 @@ class TemplateBackstorySignature(dspy.Signature):  # type: ignore[misc]
     beats = dspy.InputField(desc="The author's backstory beats, one per line.")
     personality = dspy.InputField(desc="The character's personality notes (may be empty).")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     backstory = dspy.OutputField(
         desc=(
             "A short backstory paragraph (3-6 sentences) that weaves the beats into "
@@ -147,7 +149,7 @@ class TemplateBackstoryModule(dspy.Module):  # type: ignore[misc]
         from monitor_agents.dspy_runtime import dspy_context_for
 
         with dspy_context_for("character_creation", ModelRole.LIGHT):
-            result = self.draft(concept=concept, beats=beats, personality=personality)
+            result = self.draft(language=language_for(), concept=concept, beats=beats, personality=personality)
         return str(getattr(result, "backstory", "") or "").strip()
 
 

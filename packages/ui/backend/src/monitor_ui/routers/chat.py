@@ -47,6 +47,7 @@ from monitor_ui.ownership import (
     resource_route_guard,
 )
 from monitor_agents.dspy_runtime import stream_callback_var
+from monitor_agents.utils.world_language import bind_world
 from monitor_agents.loops.preplay_finalize import finalize_preplay
 from monitor_agents.loops.preplay_orchestrator import (
     start_character_interview,
@@ -83,7 +84,13 @@ from .chat_loops import (
     pop_session_zero_loop as _pop_session_zero_loop,
 )
 from .chat_loops import (
+    await_world_advance as _await_world_advance,
+)
+from .chat_loops import (
     run_end_scene as _run_end_scene,
+)
+from .chat_loops import (
+    world_status as _world_status,
 )
 from .chat_loops import (
     run_preplay_turn as _run_preplay_turn,
@@ -205,7 +212,30 @@ except Exception:  # noqa: BLE001  # reason: optional dependency import: rewind 
 # In-process write-through cache
 # ---------------------------------------------------------------------------
 # reason: `dict` is the bare generic missing type parameters; in-process sessions cache holds heterogeneous per-session dict shapes (mode/title/ids/timestamps)
-_SESSIONS: dict[str, dict] = {}  # type: ignore
+class _SessionStore(dict):  # type: ignore[type-arg]
+    """The sessions cache. Reading a session binds its world for the request.
+
+    Every play flow starts by reading its session here, so what the agents
+    write afterwards is in that world's language (P-8).
+    """
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        session = super().get(key, default)
+        _bind_session_world(session)
+        return session
+
+    def __getitem__(self, key: Any) -> Any:
+        session = super().__getitem__(key)
+        _bind_session_world(session)
+        return session
+
+
+def _bind_session_world(session: Any) -> None:
+    if isinstance(session, dict):
+        bind_world(session.get("universe_id") or session.get("world_id"))
+
+
+_SESSIONS: dict[str, dict] = _SessionStore()  # type: ignore
 # reason: `list[dict]` is the bare generic missing type parameters; in-process messages cache holds per-session message lists with heterogeneous metadata shapes
 _MESSAGES: dict[str, list[dict]] = {}  # type: ignore
 _MESSAGES_MAX = 50
@@ -837,6 +867,8 @@ async def _execute_wrap_up(
     Split out so the endpoint can hold the turn in-flight mark (rewind
     guard) around the whole operation.
     """
+    # The digest reads the world after the last scene's move (M-36).
+    await _await_world_advance(session_id, session, _db_save_session)
     # 1. Canonize first so the digest reflects the final decision state.
     if session.get("phase") != "scene_ended":
         await _run_end_scene(
@@ -1118,6 +1150,8 @@ async def _execute_send_message(
         from fastapi import HTTPException
 
         raise HTTPException(status_code=404, detail="Session not found")
+    # A turn after a scene plays in the next one, on a world that has moved (M-36).
+    await _await_world_advance(session_id, _SESSIONS[session_id], _db_save_session)
     if session_id not in _MESSAGES:
         loaded = _db_load_messages(session_id)
         if loaded:
@@ -1753,6 +1787,23 @@ async def update_session(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/{session_id}/world")
+async def get_world_status(session_id: str, principal: Principal = Depends(get_current_user)) -> dict[str, Any]:
+    """Whether the world is still moving after the last scene (M-36).
+
+    ``status`` is ``advancing``, ``ready`` or ``failed``; the next turn waits
+    while it is ``advancing``.
+    """
+    await require_chat_session_owner(principal, session_id)
+    _ensure_sessions_loaded()
+    session = _SESSIONS.get(session_id)
+    if not session:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="Session not found")
+    return _world_status(session_id, session)
+
+
 @router.post(
     "/{session_id}/end-scene",
     response_model=Message,
@@ -1787,6 +1838,7 @@ async def end_scene(session_id: str, principal: Principal = Depends(get_current_
     # being rewritten, so POST .../rewind answers 409 until this finishes.
     _begin_turn(session_id)
     try:
+        await _await_world_advance(session_id, session, _db_save_session)
         narrative, meta = await _run_end_scene(
             session_id,
             session,
@@ -1795,6 +1847,8 @@ async def end_scene(session_id: str, principal: Principal = Depends(get_current_
             db_save_session=_db_save_session,
             db_load_messages=_db_load_messages,
             bootstrap_story_scene=_bootstrap_story_scene,
+            # The recap now; the world moves after, shown by GET .../world (M-36).
+            background=True,
         )
 
         now = _now()
@@ -2197,6 +2251,8 @@ async def chat_websocket(websocket: WebSocket, session_id: str) -> None:
             token_cv = stream_callback_var.set(on_event)  # type: ignore
             try:
                 session = _SESSIONS.get(session_id, {})
+                # The next scene opens on a world that has moved (M-36).
+                await _await_world_advance(session_id, session, _db_save_session)
                 if session.get("mode") == "world_architect":
                     narrative, meta = await _run_world_architect_turn(
                         session_id,

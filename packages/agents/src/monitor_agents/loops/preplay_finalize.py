@@ -200,6 +200,9 @@ async def finalize_preplay(
                         "entities": [{"context": context_text}],
                         "memories": [],
                         "turns": [],
+                        # The world's language reaches the opening as it does
+                        # every turn; without it an opening ended in English (P-8).
+                        "universe_id": session.get("universe_id") or session.get("world_id"),
                     },
                     game_context=system_doc,
                     session_tone=session.get("tone", "dramatic"),
@@ -262,9 +265,8 @@ def _enforce_situation_names(narrative: str, session: dict[str, Any]) -> str:
     """Guarantee the opening names the place and at least two NPCs.
 
     The done-when pins this: the opening names a location and at least two
-    NPCs that exist as instances. When the narration glosses over them,
-    one compact closing sentence names who is here and where — and ends on
-    the prompt to act.
+    NPCs that exist as instances. When the narration glosses over them, a
+    closing line names who is here and where, in no language of its own.
     """
     materialized = session.get("materialized_start") if isinstance(session.get("materialized_start"), dict) else {}
     if not materialized:
@@ -279,20 +281,13 @@ def _enforce_situation_names(narrative: str, session: dict[str, Any]) -> str:
     if not missing_location and named_count >= 2:
         return narrative
 
-    pieces: list[str] = []
-    if missing_names:
-        if len(missing_names) == 1:
-            pieces.append(f"{missing_names[0]} is here")
-        else:
-            pieces.append(f"{', '.join(missing_names[:-1])} and {missing_names[-1]} are here")
-    if missing_location and location:
-        pieces.append(f"at {location}" if pieces else f"The scene is set at {location}")
-    coda = " ".join(pieces).strip()
-    if not coda:
+    # Names only: the opening is in the player's language, and an English
+    # "X and Y are here. What do you do?" was mixed into a Spanish one (P-8).
+    shown = [*missing_names, *([location] if missing_location and location else [])]
+    if not shown:
         return narrative
-    coda = coda[0].upper() + coda[1:]
-    suffix = f"{coda}. What do you do?"
-    return f"{narrative.rstrip()}\n\n{suffix}" if narrative.strip() else suffix
+    coda = f"*{' · '.join(shown)}*"
+    return f"{narrative.rstrip()}\n\n{coda}" if narrative.strip() else coda
 
 
 def _template_opening(session: dict[str, Any], brief: str, agreements: StoryAgreements) -> str:

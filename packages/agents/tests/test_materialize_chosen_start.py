@@ -149,8 +149,10 @@ async def test_materialize_commits_proposals_through_canonkeeper(monkeypatch: py
     assert npc["payload"]["is_archetype"] is False
     assert npc["payload"]["properties"]["want"] == "the ledger back"
 
-    agenda = next(p for p in by_type["create_agenda"] if "Mara" in p["payload"]["title"])
+    agenda = next(p for p in by_type["create_agenda"] if p["payload"]["owner_id"] == MARA_ID)
     assert agenda["payload"]["description"] == "the ledger back"
+    # The title is the NPC's own want, in the world's words: no English template (P-8).
+    assert agenda["payload"]["title"] == "the ledger back"
     assert agenda["payload"]["owner_id"] == MARA_ID
 
     thread = next(p for p in by_type["create_plot_thread"] if p["payload"]["title"] == "The Missing Ledger")

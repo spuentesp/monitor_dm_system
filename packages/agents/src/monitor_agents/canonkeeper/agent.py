@@ -566,6 +566,37 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         # with "it could have happened before".
         return await self.verify_fact(entry, [*context_lines, _JUST_NOW])
 
+    async def check_offscreen_move(self, universe_id: UUID, move: str) -> dict[str, Any]:
+        """Whether an unreviewed off-screen move is impossible now (P-1, DL-14).
+
+        Only what the world denies drops a move; plans and changes of course
+        pass. Nobody reviews these moves, so one that cannot be judged is
+        dropped too: losing a move costs less than a false canon.
+
+        Returns:
+            Dict with 'impossible' (bool) and 'reason' (str).
+        """
+        from monitor_agents.canonkeeper.verification import OffscreenMoveModule
+
+        move = (move or "").strip()
+        if not move:
+            return {"impossible": True, "reason": "The move says nothing."}
+        facts = [*await self._world_now_facts(universe_id), *await self._fetch_canon_facts(universe_id)]
+        axioms = await self._fetch_canon_axioms(universe_id)
+        world_now = "\n".join(
+            [
+                *(f"- Law of this world: {a.get('statement')}" for a in axioms if isinstance(a, dict) and a.get("statement")),
+                *(f"- {f.get('statement')}" for f in facts if f.get("statement")),
+            ]
+        )
+        if not world_now:
+            return {"impossible": False, "reason": ""}
+        try:
+            return await asyncio.to_thread(OffscreenMoveModule().forward, world_now=world_now, move=move)
+        except Exception as exc:  # noqa: BLE001  # reason: an unjudged move is dropped, not written (in check_offscreen_move)
+            logger.warning("Off-screen move could not be judged: %s", exc)
+            return {"impossible": True, "reason": f"It could not be checked: {exc}"}
+
     # ------------------------------------------------------------------
     # Primary entry points
     # ------------------------------------------------------------------
@@ -2199,17 +2230,11 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                 rows = json.loads(rows)
             except json.JSONDecodeError:
                 return []
-        stands = [
-            f"{row['name']} is {', '.join(row['state_tags'])}"
-            for row in (rows if isinstance(rows, list) else [])
-            if isinstance(row, dict) and row.get("state_tags")
-        ]
-        return [
-            {
-                "statement": f"Right now, {stand}."
-            }
-            for stand in stands
-        ]
+        listed = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("name")]
+        stands = [f"{row['name']} is {', '.join(row['state_tags'])}" for row in listed if row.get("state_tags")]
+        # Whose choices belong to the player: no one else may make them.
+        stands += [f"{row['name']} is the player's character" for row in listed if row.get("is_player")]
+        return [{"statement": f"Right now, {stand}."} for stand in stands]
 
     async def _evaluate_single(
         self,
@@ -2379,6 +2404,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             )
             return
 
+        self.__dict__.pop("_named_entities", None)
         entity_name = payload.get("name", "")
         if self._is_placeholder_name(entity_name):
             logger.warning(
@@ -2514,7 +2540,10 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "confidence": payload.get("confidence") or canon_props.get("confidence", 0.9),
                     "source_ref": payload.get("source_ref"),
                     "tags": payload.get("tags", []),
-                    "canon_level": payload.get("canon_level", "proposed"),
+                    # An axiom the GM accepted for this world is one of its laws. Left
+                    # "proposed", no check that reads the world's laws ever saw it.
+                    "canon_level": payload.get("canon_level")
+                    or ("canon" if proposal.get("status") == "accepted" else "proposed"),
                     # AxiomAuthority is a closed enum (physics/society/metaphysics/
                     # genre) — "source" (valid for entities) is NOT valid here and
                     # silently dropped every ingested/quick-world axiom. Derive a
@@ -3012,14 +3041,26 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
 
         rel = content.get("relationship") or {}
         from_id, to_id = find(rel.get("from")), find(rel.get("to"))
+        ended_edges: list[str] = []
+        holds: str | None = None
         if from_id and to_id and from_id != to_id:
-            await self._apply_relationship_change(
+            ended_edges = await self._apply_relationship_change(
                 from_id, str(rel["type"]), to_id, ended=bool(rel.get("ended")), evidence=content.get("evidence_refs")
             )
+            if not rel.get("ended"):
+                holds = self._edge_key(from_id, str(rel["type"]), to_id)
         elif to_id and not from_id and rel.get("type") == "OWNS" and not rel.get("ended"):
             # Taken by someone the world does not know: at least it is no longer
             # with whoever had it.
-            await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
+            ended_edges = await self._apply_relationship_change(None, "OWNS", to_id, ended=False, evidence=None)
+        # What said an ended relationship held is history now, not how things stand.
+        await self._supersede_facts_of(
+            ended_edges,
+            proposal_id,
+            str(content.get("statement") or ""),
+            (from_id or "", str(rel["type"]), to_id) if to_id and rel.get("type") else None,
+            when=await self._when_it_ended(content, proposal),
+        )
 
         fact = await self.call_tool(
             "neo4j_create_fact",
@@ -3037,6 +3078,8 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "properties": {
                         "evidence_refs": content.get("evidence_refs") or [],
                         "proposal_id": proposal_id,
+                        # The relationship this fact says holds: when it ends, so does the fact.
+                        **({"holds_relationship": holds} if holds else {}),
                     },
                 }
             },
@@ -3063,13 +3106,104 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             proposal_id,
             {**proposal, "content": content, "universe_id": str(universe_id)},
             None,
-            CanonKeeperVerdict(
-                proposal_id=UUID(proposal_id),
-                decision=CanonKeeperDecision.ACCEPTED,
-                reasoning="Accepted during human review",
-                confidence=1.0,
-            ),
+            self._reviewed_verdict(proposal_id),
         )
+
+    def _reviewed_verdict(self, proposal_id: str) -> CanonKeeperVerdict:
+        return CanonKeeperVerdict(
+            proposal_id=UUID(proposal_id),
+            decision=CanonKeeperDecision.ACCEPTED,
+            reasoning="Accepted during human review",
+            confidence=1.0,
+        )
+
+    async def commit_reviewed_entity(self, proposal: dict[str, Any], universe_id: UUID) -> None:
+        """Create an entity a person accepted in the review queue (CF-7, CF-8).
+
+        Session prep stages new NPCs and places as entity proposals. A name the
+        world already has is the same entity, not a second one.
+        Raises when it could not be applied; the caller keeps it pending.
+        """
+        from monitor_data.db.mongodb import get_mongodb_client
+
+        proposal_id = str(proposal["proposal_id"])
+        content = {**dict(proposal.get("content") or {}), "is_archetype": False, "canon_level": "canon"}
+        await self._commit_entity(
+            get_mongodb_client().get_collection("proposed_changes"),
+            proposal_id,
+            {**proposal, "payload": None, "content": content, "universe_id": str(universe_id)},
+            None,
+            self._reviewed_verdict(proposal_id),
+        )
+
+    _RETCON_LOSER = {"retcon_older": 0, "retcon_newer": -1}
+
+    async def commit_contradiction_resolution(self, proposal: dict[str, Any], universe_id: UUID) -> None:
+        """Apply a contradiction resolution a person accepted (CF-5, CF-8).
+
+        A retcon retires the losing fact: it stays in the graph, superseded
+        and marked retconned, with the resolution as its reason. Every
+        resolution then adds its explanation as a canon fact about the same
+        entities. Raises when it could not be applied; the caller keeps it
+        pending, and a retry does not retcon twice.
+        """
+        proposal_id = str(proposal["proposal_id"])
+        content = dict(proposal.get("content") or {})
+        statement = str(content.get("statement") or "").strip()
+        if not statement:
+            raise ValueError("The resolution has no explanation to record")
+
+        resolution = str(content.get("resolution") or "")
+        retcon = resolution in self._RETCON_LOSER
+        facts: list[dict[str, Any]] = []
+        for raw_id in (content.get("fact_a_id"), content.get("fact_b_id")):
+            if not raw_id:
+                continue
+            fact = self._parse_tool_result(await self.call_tool("neo4j_get_fact", {"fact_id": str(UUID(str(raw_id)))}))
+            if fact and str(fact.get("universe_id")) != str(universe_id):
+                raise ValueError("A fact of this contradiction belongs to another world")
+            if not fact:
+                # An explanation stands without the fact; a retcon cannot.
+                if retcon:
+                    raise ValueError("A fact of this contradiction is no longer in this world")
+                continue
+            facts.append(fact)
+
+        if retcon:
+            if len(facts) != 2 or facts[0].get("id") == facts[1].get("id"):
+                raise ValueError("A retcon needs the two facts of the contradiction")
+            facts.sort(key=lambda f: str(f.get("created_at") or ""))
+            loser = facts[self._RETCON_LOSER[resolution]]
+            props = dict(loser.get("properties") or {})
+            if props.get("retconned_by") != proposal_id:
+                props.update({"retconned_by": proposal_id, "retcon_reason": statement[:2000]})
+                result = await self.call_tool(
+                    "neo4j_update_fact",
+                    {
+                        "fact_id": str(loser["id"]),
+                        "params": {"status": "superseded", "canon_level": "retconned", "properties": props},
+                    },
+                )
+                self._check_tool_error(result, "neo4j_update_fact")
+
+        entity_ids = list(dict.fromkeys(str(e) for f in facts for e in (f.get("entity_ids") or [])))
+        evidence = [f"proposal:{proposal_id}", *(f"fact:{f['id']}" for f in facts if f.get("id"))]
+        fact = await self.call_tool(
+            "neo4j_create_fact",
+            {
+                "params": {
+                    "universe_id": str(universe_id),
+                    "statement": statement[:2000],
+                    "fact_type": "state",
+                    "entity_ids": entity_ids,
+                    "canon_level": "canon",
+                    "confidence": 1.0,
+                    "authority": "gm",
+                    "properties": {"evidence_refs": evidence, "proposal_id": proposal_id, "resolution": resolution},
+                }
+            },
+        )
+        self._check_tool_error(fact, "neo4j_create_fact")
 
     async def _already_decided(self, proposal: dict[str, Any]) -> bool:
         """Whether a person decided this change in the review queue already."""
@@ -3079,12 +3213,166 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         status = self._parse_tool_result(raw).get("status")
         return status is not None and status != ProposalStatus.PENDING.value
 
+    def _edge_key(self, from_id: str, rel_type: str, to_id: str) -> str:
+        """One relationship, the same whichever way a symmetric one is read."""
+        ends = sorted((from_id, to_id)) if rel_type in self._SYMMETRIC else [from_id, to_id]
+        return f"{ends[0]}|{rel_type}|{ends[1]}"
+
+    async def _active_facts_of(self, entity_id: str) -> list[dict[str, Any]]:
+        """Every current fact about one entity, page by page."""
+        found: list[dict[str, Any]] = []
+        while True:
+            raw = await self.call_tool(
+                "neo4j_list_facts",
+                {"filters": {"entity_id": entity_id, "status": "active", "limit": 100, "offset": len(found)}},
+            )
+            if isinstance(raw, str):
+                with suppress(json.JSONDecodeError):
+                    raw = json.loads(raw)
+            page = raw if isinstance(raw, list) else (raw.get("facts") if isinstance(raw, dict) else None) or []
+            found += page
+            if len(page) < 100:  # the tool reads at most 100 a page
+                return found
+
+    async def _when_it_ended(self, content: dict[str, Any], proposal: dict[str, Any]) -> dict[str, Any]:
+        """The world's date and the scene a change happened in (DL-14).
+
+        A change made in play carries its scene. One the GM makes between
+        sessions (a prep, a session log, a retcon) carries none: it is dated
+        by the story's latest scene, which it follows.
+        """
+        scene_id = next(
+            (r.split(":", 1)[1] for r in content.get("evidence_refs") or [] if str(r).startswith("scene:")),
+            proposal.get("scene_id"),
+        )
+        time_ref = content.get("time_ref") or proposal.get("time_ref")
+        story_id = proposal.get("story_id")
+        if (not scene_id or not time_ref) and story_id:
+            try:
+                raw = await self.call_tool(
+                    "mongodb_list_scenes",
+                    {"params": {"story_id": str(story_id), "limit": 1, "sort_by": "created_at", "sort_order": "desc"}},
+                )
+                scenes = (raw.get("scenes") if isinstance(raw, dict) else getattr(raw, "scenes", None)) or []
+                latest: Any = scenes[0] if scenes else None
+                if isinstance(latest, dict):
+                    scene_id = scene_id or latest.get("scene_id") or latest.get("id")
+                    time_ref = time_ref or latest.get("time_ref")
+                elif latest is not None:
+                    scene_id = scene_id or getattr(latest, "scene_id", None)
+                    time_ref = time_ref or getattr(latest, "time_ref", None)
+            except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _when_it_ended)
+                logger.warning("World change %s: the story's latest scene could not be read: %s", proposal.get("proposal_id"), exc)
+        if not time_ref and story_id and proposal.get("universe_id"):
+            time_ref = await self._story_clock(story_id, proposal["universe_id"])
+        found = {"ended_at_world_time": time_ref, "ended_in_scene": scene_id}
+        return {
+            key: value.isoformat() if hasattr(value, "isoformat") else str(value)
+            for key, value in found.items()
+            if value
+        }
+
+    async def _story_clock(self, story_id: Any, universe_id: Any) -> Any:
+        """The story's in-game time: scenes opened by the story loop carry none of their own."""
+        try:
+            from monitor_agents.loops.story_loop import StoryLoop, StoryState
+
+            values = await StoryLoop(story_id=UUID(str(story_id)), universe_id=UUID(str(universe_id))).load_checkpoint_state()
+            known = StoryState.model_validate(values).known_time if values else None
+            if known is not None:
+                return known
+            return await self._start_the_story_clock(story_id, universe_id)
+        except Exception as exc:  # noqa: BLE001  # reason: the fact is still retired, undated (in _story_clock)
+            logger.warning("Story %s: its clock could not be read: %s", story_id, exc)
+            return None
+
+    async def _start_the_story_clock(self, story_id: Any, universe_id: Any) -> Any:
+        """The story's start time, kept as its own, for a change made before its first scene ended.
+
+        The clock is seeded when the first scene ends; what ended during that
+        scene was left undated (DL-14). The start time is worked out the same
+        way and written as the story's ``start_time_ref``, which the seeding
+        reads first, so the story's clock starts there too.
+        """
+        from monitor_agents.agent_factory import get_agent_factory
+
+        start, source = await get_agent_factory().create_story_agent().seed_in_game_time(
+            UUID(str(universe_id)), UUID(str(story_id))
+        )
+        if source == "fallback":
+            return None  # no real date to keep
+        if source != "story":
+            result = await self.call_tool(
+                "neo4j_update_story",
+                {"story_id": str(story_id), "params": {"start_time_ref": start.isoformat()}},
+            )
+            self._check_tool_error(result, "neo4j_update_story")
+        return start
+
+    async def _supersede_facts_of(
+        self,
+        edge_keys: list[str],
+        proposal_id: str,
+        change: str = "",
+        relationship: tuple[str, str, str] | None = None,
+        when: dict[str, Any] | None = None,
+    ) -> None:
+        """Mark what a relationship change made untrue as no longer current (DL-14).
+
+        A fact written with an ended edge's key goes with the edge. A fact that
+        says such a thing in words only (a book's, an architect's) is read by a
+        judge, given ``change``: the facts about both ends of each ended edge,
+        and for ``relationship`` (from, type, to), the facts about the end only
+        one can hold (whoever has a thing) or about both. They stay in the
+        graph as history; the default reads skip them.
+        """
+        retire: dict[str, dict[str, Any]] = {}
+        unkeyed: dict[str, dict[str, Any]] = {}
+        pairs: list[tuple[str, str | None]] = []
+        for key in dict.fromkeys(edge_keys):
+            one, _, other = key.split("|")
+            pairs.append((one, other))
+            for fact in await self._active_facts_of(one):
+                if (fact.get("properties") or {}).get("holds_relationship") == key:
+                    retire[str(fact["id"])] = fact
+        if relationship:
+            from_id, rel_type, to_id = relationship
+            end = EXCLUSIVE_END.get(rel_type)
+            pairs.append((to_id, None) if end == "to" else (from_id, None) if end == "from" else (from_id, to_id))
+        for subject, partner in dict.fromkeys(pairs):
+            if not subject:
+                continue
+            for fact in await self._active_facts_of(subject):
+                named = {str(i) for i in fact.get("entity_ids") or []}
+                if (fact.get("properties") or {}).get("holds_relationship") or (partner and partner not in named):
+                    continue
+                unkeyed[str(fact["id"])] = fact
+        unkeyed = {i: f for i, f in unkeyed.items() if i not in retire and f.get("statement")}
+        if unkeyed and change:
+            from monitor_agents.canonkeeper.verification import EndedTieModule
+
+            listing = "\n".join(f"[{i}] {f['statement']}" for i, f in unkeyed.items())
+            try:
+                ended = await asyncio.to_thread(EndedTieModule().forward, change=change, facts=listing)
+            except Exception as exc:  # noqa: BLE001  # reason: an unread fact stays current, as before (in _supersede_facts_of)
+                logger.warning("Facts a relationship change ended could not be judged: %s", exc)
+                ended = []
+            retire.update({i: unkeyed[i] for i in ended if i in unkeyed})
+        for fact_id, fact in retire.items():
+            # When it ended, in the world's time and in play: the history a GM reads back.
+            props = {**dict(fact.get("properties") or {}), **(when or {}), "ended_by": proposal_id}
+            result = await self.call_tool(
+                "neo4j_update_fact", {"fact_id": fact_id, "params": {"status": "superseded", "properties": props}}
+            )
+            self._check_tool_error(result, "neo4j_update_fact")
+
     async def _apply_relationship_change(
         self, from_id: str | None, rel_type: str, to_id: str, *, ended: bool, evidence: Any
-    ) -> None:
+    ) -> list[str]:
         """Make one relationship true, or end it, with whatever it contradicts.
 
         ``from_id`` is ``None`` when the new owner is not in the world.
+        Returns the relationships it ended, as ``_edge_key`` keys.
         """
         edges: list[dict[str, Any]] = []
         if from_id:
@@ -3096,14 +3384,14 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
 
         pair = (from_id, to_id)
         already = False
-        over: dict[str, None] = {}
+        over: dict[str, str] = {}
         for edge in edges:
             kind = edge.get("rel_type")
             ends = (str(edge.get("from_entity_id")), str(edge.get("to_entity_id")))
             same_pair = ends == pair or (kind in self._SYMMETRIC and ends == pair[::-1])
             if kind == rel_type and same_pair:
                 if ended:
-                    over[str(edge["relationship_id"])] = None
+                    over[str(edge["relationship_id"])] = self._edge_key(ends[0], str(kind), ends[1])
                 else:
                     already = True
             elif ended:
@@ -3115,13 +3403,13 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     or (EXCLUSIVE_END.get(rel_type) == "from" and ends[0] == from_id)
                 )
             ):
-                over[str(edge["relationship_id"])] = None
+                over[str(edge["relationship_id"])] = self._edge_key(ends[0], str(kind), ends[1])
 
         for relationship_id in over:
             result = await self.call_tool("neo4j_delete_relationship", {"relationship_id": relationship_id})
             self._check_tool_error(result, "neo4j_delete_relationship")
         if ended or already or not from_id:
-            return
+            return list(over.values())
         result = await self.call_tool(
             "neo4j_create_relationship",
             {
@@ -3135,6 +3423,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
             },
         )
         self._check_tool_error(result, "neo4j_create_relationship")
+        return list(over.values())
 
     # ------------------------------------------------------------------
     # Commit helpers — extract reusable patterns from _commit_to_neo4j
@@ -3202,15 +3491,19 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         if not name or not name.strip():
             return None
         target = name.strip().lower()
-        result = await self.call_tool(
-            "neo4j_list_entities",
-            {"filters": {"universe_id": universe_id, "limit": 200}},
-        )
-        data = self._parse_tool_result(result)
-        for entity in data.get("entities", []):
-            if (entity.get("name") or "").strip().lower() == target:
-                return str(entity["id"])
-        return None
+        offset = 0
+        while True:  # every page: a book's world passes 200 entities
+            result = await self.call_tool(
+                "neo4j_list_entities",
+                {"filters": {"universe_id": universe_id, "limit": 1000, "offset": offset, "sort_order": "asc"}},
+            )
+            page = self._parse_tool_result(result).get("entities") or []
+            for entity in page:
+                if (entity.get("name") or "").strip().lower() == target:
+                    return str(entity["id"])
+            if len(page) < 1000:
+                return None
+            offset += 1000
 
     def _store_runtime_ref_on_proposal(
         self,
@@ -3639,6 +3932,18 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
         fact_type = (
             raw_fact_type if raw_fact_type in _VALID_FACT_TYPES else _FACT_TYPE_ALIASES.get(raw_fact_type, "state")
         )
+        # The entities the fact names, so it is found with them: unlinked, a
+        # book's fact never ended with the relationship it stated (DL-14).
+        named = list(payload.get("entity_ids") or [])
+        names = [*(payload.get("entity_names") or []), *(payload.get("involved_entities") or [])]
+        if names and proposal.get("universe_id"):
+            # Read once for a batch of facts; any entity write clears it.
+            cache: dict[str, dict[str, dict[str, Any]]] = self.__dict__.setdefault("_named_entities", {})
+            universe = str(proposal["universe_id"])
+            if universe not in cache:
+                cache[universe] = await self._world_entities(universe)
+            known = cache[universe]
+            named += [known[k]["id"] for k in map(entity_key, names) if k in known]
         result_text = await self.call_tool(
             "neo4j_create_fact",
             {
@@ -3646,6 +3951,7 @@ class CanonKeeper(CommitDispatcherMixin, BaseAgent):
                     "universe_id": proposal.get("universe_id") or "",
                     "statement": payload.get("statement") or (verdict_canon_properties or {}).get("statement", ""),
                     "fact_type": fact_type,
+                    "entity_ids": list(dict.fromkeys(str(i) for i in named)),
                     "canon_level": payload.get("canon_level", "proposed"),
                     "knowledge_scope": payload.get("knowledge_scope", "world"),
                     "confidence": payload.get("confidence", 0.8),

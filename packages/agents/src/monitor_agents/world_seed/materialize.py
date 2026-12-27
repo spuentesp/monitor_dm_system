@@ -250,7 +250,9 @@ def _option_proposals(
             agenda_payloads.append(
                 {
                     "npc_name": npc.name,
-                    "title": f"{npc.name}'s drive",
+                    # In the world's own words: an English template here was
+                    # read by the council as part of the world (P-8).
+                    "title": npc.want,
                     "description": npc.want,
                     "agenda_type": "faction_goal",
                     "status": "active",

@@ -58,6 +58,7 @@ function scores question quality (category match, evocativeness).
 """
 
 from __future__ import annotations
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 import asyncio
 import logging
@@ -273,6 +274,7 @@ if _DSPY_AVAILABLE:
 
         # ── OUTPUTS ──
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         question_text: str = dspy.OutputField(
             desc="The single evocative, in-fiction question the GM asks. Must be one question, not a list. Concrete and specific to the tone and prior answers.",
         )
@@ -314,6 +316,7 @@ if _DSPY_AVAILABLE:
             categories_asked: str,
         ) -> dspy.Prediction:
             return self.predict(
+                language=language_for(),
                 tone=tone,
                 system_name=system_name,
                 world_lore=world_lore,
@@ -359,6 +362,7 @@ if _DSPY_AVAILABLE:
             desc="The full Q&A transcript from the Session Zero interview.",
         )
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         character_name: str = dspy.OutputField(
             desc="The character's name if mentioned in the answers, or 'Unknown' if not.",
         )
@@ -397,6 +401,7 @@ if _DSPY_AVAILABLE:
             interview_transcript: str,
         ) -> dspy.Prediction:
             return self.predict(
+                language=language_for(),
                 tone=tone,
                 system_name=system_name,
                 world_lore=world_lore,
@@ -426,6 +431,7 @@ if _DSPY_AVAILABLE:
         option_titles: str = dspy.InputField(desc="Comma-separated start option titles to present by name.")
         world_material: str = dspy.InputField(desc="Short grounding digest of the setting (may be empty).")
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         question_text: str = dspy.OutputField(
             desc="The single question presenting the options by name, inviting a free answer or 'surprise me'."
         )
@@ -446,6 +452,7 @@ if _DSPY_AVAILABLE:
         agreements_summary: str = dspy.InputField(desc="The summary the player was asked to confirm.")
         player_reply: str = dspy.InputField(desc="The player's reply.")
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         accepts: bool = dspy.OutputField(desc="True only when the reply accepts the agreements without changes.")
 
     class StartChoiceSignature(dspy.Signature):  # type: ignore[misc]
@@ -466,6 +473,7 @@ if _DSPY_AVAILABLE:
         option_titles: str = dspy.InputField(desc="Comma-separated option titles, 1-based order.")
         player_answer: str = dspy.InputField(desc="The player's answer.")
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         chosen_index: int = dspy.OutputField(desc="1-based index of the chosen option, or 0 for none.")
         is_surprise: bool = dspy.OutputField(desc="True when the player asked the GM to choose.")
         free_answer: str = dspy.OutputField(desc="The player's own way in, when they described one. Empty otherwise.")
@@ -1055,6 +1063,7 @@ async def ask_start_options_question(
         def _predict() -> Any:
             with dspy_context_for("start_question", ModelRole.LIGHT):
                 return dspy.Predict(StartQuestionSignature)(
+                    language=language_for(),
                     world_name=world_name or "",
                     system_name=system_name or "",
                     tone=tone or "dramatic",
@@ -1123,6 +1132,7 @@ async def resolve_start_choice(
         def _predict() -> Any:
             with dspy_context_for("start_choice", ModelRole.LIGHT):
                 return dspy.Predict(StartChoiceSignature)(
+                    language=language_for(),
                     question_text=question_text[:500],
                     option_titles=", ".join(titles),
                     player_answer=cleaned[:1000],
@@ -1165,6 +1175,7 @@ async def judge_agreement_reply(*, agreements_summary: str, reply: str) -> bool 
         def _predict() -> Any:
             with dspy_context_for("agreement_reply", ModelRole.LIGHT):
                 return dspy.Predict(AgreementReplySignature)(
+                    language=language_for(),
                     agreements_summary=(agreements_summary or "")[:3000],
                     player_reply=cleaned[:1000],
                 )

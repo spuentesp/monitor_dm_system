@@ -76,6 +76,7 @@ from monitor_data.schemas.llm_config import ModelRole
 from monitor_data.tools.mongodb_tools import (
     mongodb_apply_knowledge_pack,
     mongodb_create_knowledge_pack,
+    mongodb_document_owner,
     mongodb_update_ingestion_job,
     mongodb_update_knowledge_pack,
 )
@@ -193,6 +194,7 @@ from monitor_agents.llm_execution import (
     LLMTaskRunner,
 )
 from monitor_agents.analyzer.analyzer import (
+    IndividualsModule,
     AgendaExtractionModule,
     BatchedExtractionModule,
     BatchedSectionSummaryModule,
@@ -342,6 +344,7 @@ class Analyzer(BaseAgent):
         self._agenda_extractor = AgendaExtractionModule()
         self._topology_extractor = TopologyExtractionModule()
         self._rel_inferer = RelationshipInferenceModule()
+        self._individuals = IndividualsModule()
         self._section_classifier = SectionClassifierModule()
         self._source_profiler = SourceProfileSynthesisModule()
         self._batched_extractor = BatchedExtractionModule()
@@ -471,7 +474,7 @@ class Analyzer(BaseAgent):
     # asyncio.wait_for + asyncio.to_thread.
     # ------------------------------------------------------------------
 
-    _LLM_CALL_TIMEOUT: float = float(os.environ.get("MONITOR_LLM_TIMEOUT", "120"))
+    _LLM_CALL_TIMEOUT: float = float(os.environ.get("MONITOR_ANALYZER_LLM_TIMEOUT", "300"))
 
     async def _call_module(
         self,
@@ -812,6 +815,10 @@ class Analyzer(BaseAgent):
                 system_name=None,  # set later if game system detected
                 source_document_ids=source_document_ids,
                 ingestion_job_id=job_id,
+                # The uploader owns the pack: unowned, it was hidden from their pack list (I-1).
+                owner_id=next(
+                    (o for o in (mongodb_document_owner(d) for d in source_document_ids or []) if o), None
+                ),
             )
         )
         # `KnowledgePackResponse` exposes the primary key as the `id` attribute
@@ -1331,6 +1338,9 @@ class Analyzer(BaseAgent):
                     f"{len(heuristic_relationships)} relationship hints added"
                 ],
             )
+
+        if include_entities and entities:
+            entities = await self._mark_individuals(entities, job_id)
 
         # Hierarchy derivation + relationship inference
         hierarchy_relationships = derive_hierarchy_relationships(entities) if include_entities else []
@@ -3384,6 +3394,35 @@ class Analyzer(BaseAgent):
         if traits_snippet:
             line += traits_snippet
         return line
+
+    async def _mark_individuals(
+        self, entities: list[ExtractedEntityArchetype], job_id: UUID
+    ) -> list[ExtractedEntityArchetype]:
+        """Mark the book's named individuals, so a world gets them and not templates (I-4).
+
+        Containers (the kinds the book sorts things into) are never asked about.
+        If the model fails, nothing is marked and the job says so.
+        """
+        asked = [e for e in entities if not e.is_container]
+        if not asked:
+            return entities
+        listing = "\n".join(f"{e.name} | {e.entity_type} | {e.description}" for e in asked)
+        try:
+            result = await self._call_module(self._individuals, stage="individuals", entities=listing)
+        except Exception as exc:  # noqa: BLE001  # reason: the pack still builds, with every entity a template (in _mark_individuals)
+            logger.warning("Could not tell individuals from kinds: %s", exc)
+            self._update_job(job_id, warnings=[f"Individuals pass failed: {type(exc).__name__}"])
+            return entities
+        named = {str(n).strip().casefold() for n in (result.individuals or [])}
+        marked = [
+            e.model_copy(update={"is_individual": True}) if not e.is_container and e.name.casefold() in named else e
+            for e in entities
+        ]
+        self._update_job(
+            job_id,
+            activity_log=[f"Individuals pass: {sum(e.is_individual for e in marked)} of {len(asked)} are individuals"],
+        )
+        return marked
 
     async def _infer_relationships(
         self,

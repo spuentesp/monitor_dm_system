@@ -93,6 +93,7 @@ class Run:
         self.post("/api/auth/login", {"login": login, "password": password})
         self.checks: list[tuple[str, bool, str]] = []
         self.transcript: list[dict[str, Any]] = []
+        self.waits: list[dict[str, Any]] = []
         self.universe = ""
 
     def post(self, path: str, body: Any = None, expect: int | None = None, **params: Any) -> Any:
@@ -118,6 +119,43 @@ class Run:
             {"player": text, "gm": message.get("content"), "meta": message.get("metadata"), "s": time.time() - started}
         )
         return message
+
+    def end_scene(self, session: str) -> dict[str, Any]:
+        """End the scene; the recap comes back at once, then wait for the world to move (M-36)."""
+        started = time.time()
+        ended = self.heard("(fin de escena)", self.post(f"/api/chat/{session}/end-scene"), started)
+        recap_s = time.time() - started
+        while True:
+            status = self.client.get(f"/api/chat/{session}/world").json()
+            if status.get("status") != "advancing" or time.time() - started > 900:
+                break
+            time.sleep(3)
+        self.waits.append({"recap_s": round(recap_s, 1), "world_s": round(time.time() - started, 1), **status})
+        print(f"  note: scene recap in {recap_s:.0f} s; world moved in {time.time() - started:.0f} s ({status.get('status')})", flush=True)
+        return ended
+
+    def language_by_source(self) -> dict[str, list[int]]:
+        """Texts that mix in another language, by who wrote them: [mixed, total] (P-8)."""
+        counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+
+        def count(source: str, text: str | None) -> None:
+            if text:
+                counts[source][0] += bool(FOREIGN.search(text))
+                counts[source][1] += 1
+
+        for turn in self.transcript:
+            kind = (turn.get("meta") or {}).get("type") or "turn"
+            source = {"end_scene": "recap"}.get(kind, "opening" if turn["player"] == "(inicio)" else "narration")
+            count(source, turn.get("gm"))
+        for row in self.rows("MATCH (f:Fact {universe_id: $u}) RETURN f.statement AS s, f.properties AS p"):
+            props = str(row["p"] or "")
+            source = (
+                "off-screen moves" if "agenda_id" in props
+                else "play facts" if "scene:" in props or "turn:" in props
+                else "world facts"
+            )
+            count(source, row["s"])
+        return dict(counts)
 
     # -- the world, as stored ------------------------------------------------
     def rows(self, query: str) -> list[dict[str, Any]]:
@@ -201,7 +239,7 @@ def play(run: Run, judge: Any) -> None:
 
     print("3. end the scene", flush=True)
     started = time.time()
-    ended = run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), started)
+    ended = run.end_scene(session)
     meta = ended.get("metadata") or {}
     run.check("the scene ends", (meta.get("type"), meta.get("scene_status")) == ("end_scene", "completed"), ended)
     edges = run.edges()
@@ -237,11 +275,14 @@ def play(run: Run, judge: Any) -> None:
     print("4. a second scene", flush=True)
     asked = "Pregunto a un vecino dónde puedo hablar con Tomás Ferrán, el herrero."
     answer = run.say(session, asked)["content"]
-    run.check("the world knows Tomás is dead", *judge(DEAD, answer))
-    answer = run.say(session, "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está.")["content"]
-    still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", answer)
+    # With the question: "you can no longer talk to him", said of the body, is about Tomás.
+    run.check("the world knows Tomás is dead", *judge(DEAD, f"JUGADOR: {asked}\nGM: {answer}"))
+    asked = "Vuelvo al sitio de la taberna El Cuervo Rojo y miro cómo está."
+    answer = run.say(session, asked)["content"]
+    # With the question: the GM may name the place without calling it a tavern.
+    still, why = judge("¿La taberna aparece quemada, dañada o en ruinas?", f"JUGADOR: {asked}\nGM: {answer}")
     run.check("and it is still so in the next scene", still == did_burn, why)
-    run.heard("(fin de escena)", run.post(f"/api/chat/{session}/end-scene"), time.time())
+    run.end_scene(session)
     run.check("the world moves again after it", len(run.offscreen()) > len(offscreen), run.offscreen())
 
     print("5. ask the GM assistant", flush=True)
@@ -259,7 +300,8 @@ def play(run: Run, judge: Any) -> None:
     run.check("the session prep does not bring him back", not alive, why)
     run.check("the session prep lists what changed", prep["world_state_changes"], prep)
     log = {"universe_id": run.universe, "story_id": story}
-    lie = "Tomás Ferrán abrió su herrería esta mañana, sano y salvo, y vendió una espada a Inés Calder."
+    # "This morning" was before his death at noon, so a judge rightly let it pass: the lie is set after it.
+    lie = "Al día siguiente, Tomás Ferrán abrió su herrería, sano y salvo, y vendió una espada a Inés Calder."
     items = run.post("/api/gm/session-log/propose", {**log, "log_text": lie})["items"]
     flagged = [i for i in items if i["flags"]]
     run.check("a contradiction is flagged", flagged, items)
@@ -287,6 +329,55 @@ def play(run: Run, judge: Any) -> None:
     run.check("Lucía is wounded", "wounded" in run.tags("Lucía Prado"), run.tags("Lucía Prado"))
     owners = [a for a, t, b in edges if t == "OWNS" and b == "Medallón de Plata"]
     run.check("Inés has the medallion, and only she", owners == ["Inés Calder"], owners)
+    allied = run.rows(
+        "MATCH (f:Fact {universe_id: $u}) WHERE f.properties CONTAINS '|ALLIED_WITH|' "
+        "RETURN f.statement AS s, f.status AS status"
+    )
+    current = [r["s"] for r in allied if r["status"] == "active"]
+    run.check("the old alliance is no longer stated as current", allied and not current, allied)
+
+    print("7. the GM's prep and a retcon reach the world", flush=True)
+    staged = run.post(
+        "/api/gm/prep/commit",
+        {**log, "npcs": [{"name": "Ramiro Ostos", "description": "Prestamista del Gremio.", "want": "cobrar"}]},
+    )["staged_proposal_ids"]
+    for proposal_id in staged:
+        run.post(f"/api/canon-review/{proposal_id}/accept", reason="lo preparé yo")
+    ramiro = [(e["entity_type"], e.get("canon_level")) for e in run.entities().get("Ramiro Ostos", [])]
+    run.check("an accepted prep NPC is in the world", ramiro == [("character", "canon")], (staged, ramiro))
+    located = run.rows(
+        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.statement CONTAINS 'Tomás Ferrán está en' "
+        "AND f.properties CONTAINS 'world_architect' RETURN f.id AS id, f.statement AS s"
+    )
+    died = run.rows(
+        "MATCH (f:Fact {universe_id: $u, status: 'active'}) WHERE f.properties CONTAINS 'scene:' "
+        "RETURN f.id AS id, f.statement AS s ORDER BY f.created_at LIMIT 1"
+    )
+    if located and died:
+        resolved = run.post(
+            "/api/gm/contradictions/resolve",
+            {
+                **log,
+                "fact_a": located[0]["s"],
+                "fact_b": died[0]["s"],
+                "fact_a_id": located[0]["id"],
+                "fact_b_id": died[0]["id"],
+                "resolution": "retcon_older",
+                "explanation": "Tomás ya no está en la plaza: lo que pasó en la escena manda.",
+            },
+        )
+        run.post(f"/api/canon-review/{resolved['proposal_id']}/accept", reason="retcon", override_reason="lo decide el GM")
+        old = [
+            dict(r)
+            for r in get_neo4j_client().execute_read(
+                "MATCH (f:Fact {id: $id}) RETURN f.status AS status, f.canon_level AS level", {"id": located[0]["id"]}
+            )
+        ]
+        run.check("a retcon retires the older fact", old == [{"status": "superseded", "level": "retconned"}], old)
+        why = run.rows("MATCH (f:Fact {universe_id: $u}) WHERE f.statement STARTS WITH 'Tomás ya no está' RETURN f.status AS s")
+        run.check("and records why", why == [{"s": "active"}], why)
+    else:
+        run.check("a retcon retires the older fact", False, ("no facts to retcon", located, died))
 
 
 def main() -> int:
@@ -310,13 +401,22 @@ def main() -> int:
                 print(f"  CRASH {type(exc).__name__}: {exc}", flush=True)
             for name, ok, _ in run.checks:
                 totals[name].append(ok)
+            # Every text the player reads; a scene now ends with the model's own recap.
             told = [t for t in run.transcript if t["gm"]]
             mixed = [t for t in told if FOREIGN.search(t["gm"])]
             slowest = max((t["s"] for t in run.transcript), default=0)
             print(f"  note: {len(mixed)}/{len(told)} texts mix languages; slowest step {slowest:.0f} s", flush=True)
+            by_source = run.language_by_source() if run.universe else {}
+            print(f"  note: mixed by source {by_source}", flush=True)
             if args.out:
                 args.out.mkdir(parents=True, exist_ok=True)
-                record = {"universe": run.universe, "checks": run.checks, "transcript": run.transcript}
+                record = {
+                    "universe": run.universe,
+                    "checks": run.checks,
+                    "transcript": run.transcript,
+                    "waits": run.waits,
+                    "language_by_source": by_source,
+                }
                 path = args.out / f"run-{int(time.time())}-{number}.json"
                 path.write_text(json.dumps(record, ensure_ascii=False, indent=1, default=str))
 

@@ -132,6 +132,10 @@ class WorldArchitect(BaseAgent):
         import anyio
         import dspy
 
+        from monitor_agents.utils.world_language import world_language
+
+        language = await world_language(universe_id)
+
         def _run_architect_sync() -> dspy.Prediction:
             return self._architect_module(
                 user_message=user_message,
@@ -140,6 +144,7 @@ class WorldArchitect(BaseAgent):
                 world_profile_context=world_profile_context,
                 coverage_summary=coverage_summary,
                 known_open_questions=json.dumps(known_open_questions[:6], default=str),
+                language=language,
             )
 
         result = await anyio.to_thread.run_sync(_run_architect_sync)

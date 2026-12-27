@@ -232,7 +232,19 @@ async def test_opening_names_location_and_two_npcs_even_when_narration_glosses()
     assert "The Docks" in narrative
     assert "Mara" in narrative
     assert "Tobias" in narrative
-    assert narrative.rstrip().endswith("What do you do?")
+
+
+@pytest.mark.asyncio
+async def test_the_names_added_to_an_opening_carry_no_english() -> None:
+    """P-8: a Spanish opening ended with 'Iria Vela and Celso Rúa are here. What do you do?'."""
+    _FakeNarrator.text = "La noche está tranquila y la ciudad duerme."
+    narrative, _ = await pf.finalize_preplay(_session(), system_doc=None)
+
+    added = narrative.split("La noche está tranquila y la ciudad duerme.", 1)[1]
+    assert "Mara" in added and "Tobias" in added
+    assert not {"and", "are", "here", "is", "What", "do", "you", "at", "The scene"} & set(
+        added.replace("*", " ").replace("·", " ").replace("?", " ").split()
+    )
 
 
 # ─── chosen option honored ───────────────────────────────────────────────────
@@ -247,3 +259,13 @@ async def test_finalize_materializes_the_explicitly_chosen_option():
     _, metadata = await pf.finalize_preplay(session, system_doc=None)
     assert metadata["materialized_start"]["option_id"] == "last-watch-2"
     assert resolve_chosen_start(session).option_id == "last-watch-2"
+
+
+@pytest.mark.asyncio
+async def test_the_opening_is_told_which_world_it_is_in():
+    """Without the world, the opening got no language and ended in English (P-8)."""
+    session = _session()
+    session["universe_id"] = "8f0c8a8e-0000-4000-8000-000000000001"
+    await pf.finalize_preplay(session, system_doc=None)
+
+    assert _FakeNarrator.received["context"]["universe_id"] == session["universe_id"]

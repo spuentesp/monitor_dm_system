@@ -28,7 +28,7 @@ import contextlib
 import functools
 import logging
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -654,7 +654,8 @@ async def load_context(state: SceneState) -> dict[str, Any]:
     # changes nothing the Narrator sees.
     persisted_story_state = await _load_story_state(state)
     story_state = persisted_story_state or state.story_state
-    in_game_time = story_state.in_game_time if story_state is not None else None
+    # A clock not yet seeded is a placeholder, not a date: facts were dated 1000-01-01.
+    in_game_time = story_state.known_time if story_state is not None else None
     # A flashback keeps the time the scene was written for; every other
     # scene runs at the story's clock.
     if time_ref is None:
@@ -806,8 +807,14 @@ async def load_context(state: SceneState) -> dict[str, Any]:
         *prior_sp_facts,
         *[line for line in ledger_lines if line not in prior_sp_facts],
     ]
-    prior_facts = [f for f in state.established_facts if f not in state.director_notes and not f.startswith(WORLD_NOW)]
+    prior_facts = [
+        f
+        for f in state.established_facts
+        if f not in state.director_notes and not f.startswith((WORLD_NOW, WORLD_LAWS, WORLD_LORE))
+    ]
     world_now = await _world_now(universe_id)
+    world_laws = await _world_laws(universe_id)
+    world_lore = await _world_lore(universe_id, time_ref)
     known = {*state.director_notes, *prior_facts}
 
     updates: dict[str, Any] = {
@@ -831,7 +838,10 @@ async def load_context(state: SceneState) -> dict[str, Any]:
             *state.director_notes,
             *prior_facts,
             *[stmt for stmt in canon_statements if stmt not in known],
-            # Last, because the Narrator keeps the most recent facts.
+            # Last, because the Narrator keeps the most recent facts, and the
+            # GM only the last 20: a book's laws fell out behind its facts.
+            *([world_lore] if world_lore else []),
+            *([world_laws] if world_laws else []),
             *([world_now] if world_now else []),
         ],
     }
@@ -973,6 +983,10 @@ async def run_combat_node(state: SceneState) -> dict[str, Any]:
 
 
 WORLD_NOW = "WORLD NOW"
+WORLD_LAWS = "LAWS OF THIS WORLD"
+WORLD_LORE = "THE SETTING AS IT STANDS"
+_LORE_PAGE = 100
+_LORE_CAP = 200
 
 
 async def _world_now(universe_id: Any) -> str:
@@ -995,7 +1009,92 @@ async def _world_now(universe_id: Any) -> str:
     world = describe_world(rows)
     if not world:
         return ""
-    return f"{WORLD_NOW} (exact names and current state; being listed does not mean being present): {world}"
+    return (
+        f"{WORLD_NOW} (exact names and current state; being listed does not mean being present; this is how "
+        "things stand now, over anything said before: a character marked dead is dead, cannot be met or spoken "
+        "with, and anyone asked after them says so plainly): "
+        f"{world}"
+    )
+
+
+async def _world_laws(universe_id: Any) -> str:
+    """The world's canon laws, in one line, on every turn (P-8, I-4).
+
+    They reached the GM only through a knowledge search that found none, and
+    the newest canon facts, which a book's laws are not: a GM let a curfew
+    pass that the book punishes with a hand.
+    """
+    if not universe_id:
+        return ""
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_data.schemas.facts import AxiomFilter
+    from monitor_data.tools.neo4j_tools import neo4j_list_axioms
+
+    try:
+        axioms: list[Any] = await run_sync_read(
+            neo4j_list_axioms, AxiomFilter(universe_id=UUID(str(universe_id)), canon_level="canon", limit=200)
+        )
+    except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the laws (in _world_laws)
+        logger.warning("load_context: the laws of the world could not be read: %s", exc)
+        return ""
+    laws = [str(getattr(a, "statement", "") or "").strip() for a in axioms or []]
+    laws = [law for law in laws if law]
+    if not laws:
+        return ""
+    return f"{WORLD_LAWS} (they hold unless play changes them; breaking one has consequences): " + " | ".join(laws)
+
+
+async def _world_lore(universe_id: Any, time_ref: Any = None) -> str:
+    """What the setting's source establishes and still holds, in one line, every turn (P-8, I-4).
+
+    A book's law or currency is stored as an axiom in one ingestion and as a
+    fact in another. Only axioms reached the GM, with the 8 newest canon
+    facts, so a curfew or a coin stored as a fact never did. The source's
+    facts are chosen by their authority, never by their kind or words, and
+    only the ones that still hold: a thing taken in play is no longer where
+    the book left it.
+    """
+    if not universe_id:
+        return ""
+    from monitor_agents.utils.db_readers import run_sync_read
+    from monitor_data.schemas.base import Authority
+    from monitor_data.schemas.facts import FactFilter
+    from monitor_data.tools.neo4j_tools import neo4j_list_facts
+    from monitor_data.tools.temporal_tools.fact_expiration import get_current_facts
+
+    rows: list[dict[str, Any]] = []
+    try:
+        for offset in range(0, _LORE_CAP, _LORE_PAGE):
+            page: list[Any] = await run_sync_read(
+                neo4j_list_facts,
+                FactFilter(
+                    universe_id=UUID(str(universe_id)),
+                    canon_level="canon",
+                    authority=Authority.SOURCE,
+                    limit=_LORE_PAGE,
+                    offset=offset,
+                ),
+            )
+            rows.extend(fact.model_dump(mode="json") for fact in page or [])
+            if len(page or []) < _LORE_PAGE:
+                break
+    except Exception as exc:  # noqa: BLE001  # reason: the turn goes on without the setting (in _world_lore)
+        logger.warning("load_context: the setting's facts could not be read: %s", exc)
+        return ""
+    if len(rows) >= _LORE_CAP:
+        logger.warning(
+            "load_context: the setting has %d facts or more; the GM gets the newest %d, older ones need the "
+            "knowledge index",
+            _LORE_CAP,
+            _LORE_CAP,
+        )
+    check_time = time_ref if isinstance(time_ref, datetime) else datetime.now(UTC)
+    current = get_current_facts(rows, check_time)
+    lore = [str(fact.get("statement") or "").strip() for fact in current]
+    lore = [line for line in lore if line]
+    if not lore:
+        return ""
+    return f"{WORLD_LORE} (what the setting's source establishes, as it still holds): " + " | ".join(lore)
 
 
 async def _world_change_proposals(
@@ -1713,7 +1812,7 @@ async def complete_current_scene(state: SceneState) -> dict[str, Any]:
     # scene writes.
     scene_time: datetime | None = state.time_ref
     if state.story_state and scene_time is None:
-        scene_time = state.story_state.in_game_time
+        scene_time = state.story_state.known_time
 
     # 1. Persist any remaining memories (belt-and-suspenders)
     if state.memories_to_persist and state.actor_id:
@@ -1817,7 +1916,7 @@ async def complete_current_scene(state: SceneState) -> dict[str, Any]:
             "in_game_time": new_time,
             "scenes_completed": state.story_state.scenes_completed + 1,
         }
-        if scene_time is None:
+        if scene_time is None and state.story_state.known_time is not None:
             scene_time = new_time
 
     # 3. Stamp the scene's in-game time on the proposals. CanonKeeper writes

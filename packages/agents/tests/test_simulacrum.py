@@ -197,7 +197,34 @@ class TestRunWorldTickCouncil:
         assert len(result) >= 1
         fact_proposals = [p for p in result if p["change_type"] == "create_fact"]
         assert len(fact_proposals) >= 1
-        assert "Shadow Network" in fact_proposals[0]["content"]["statement"]
+        assert fact_proposals[0]["content"]["statement"] == "Shadow Network: Begin disinformation"  # no English label (P-8)
+
+    @pytest.mark.parametrize("change_type", ["entity_update", "clock_advance"])
+    @pytest.mark.asyncio
+    async def test_a_decided_move_is_kept_whatever_its_kind(self, mock_dspy_context, change_type):
+        """The world stood still after a scene: the council chose a move the code did not keep (P-1)."""
+        from monitor_agents.simulacrum.agent import SimulacrumAgent
+
+        agent = SimulacrumAgent()
+        agent.call_tool = AsyncMock(
+            return_value=[{"id": "agenda-3", "title": "Close the port", "owner_name": "Inés Calder"}]
+        )
+        agent._opportunist = MagicMock(return_value=MagicMock(proposed_move="Seize", reasoning="r"))
+        agent._realist = MagicMock(return_value=MagicMock(proposed_move="Guard", reasoning="r"))
+        agent._reconciler = MagicMock(
+            return_value=MagicMock(
+                clock_tick=0,
+                summary="La Guardia cierra el puerto",
+                final_decision="La Guardia cierra el puerto al alba",
+                change_type=change_type,
+            )
+        )
+
+        result = await agent.run_world_tick(
+            universe_id=uuid4(), current_time=datetime(2025, 1, 1, tzinfo=UTC), recent_high_impact_events=[]
+        )
+
+        assert [p["content"]["statement"] for p in result] == ["Inés Calder: La Guardia cierra el puerto al alba"]
 
     @pytest.mark.asyncio
     async def test_skips_agenda_on_dspy_failure(self, mock_dspy_context):

@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 from pydantic import BaseModel, Field
 
@@ -71,6 +72,7 @@ class MemoryExtractionSignature(dspy.Signature):  # type: ignore[misc]
     resolution: str = dspy.InputField(desc="Mechanic resolution summary")
     actor_name: str = dspy.InputField(desc="Name of the acting character")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     memories: str = dspy.OutputField(
         desc=(
             "JSON list of dictionaries with keys: "
@@ -110,6 +112,7 @@ class MemoryExtractor(dspy.Module):  # type: ignore[misc]
         """
         with dspy_context_for("memory_extraction", role or ModelRole.STANDARD):
             prediction = self.extract(
+                language=language_for(),
                 narrative_text=narrative_text,
                 resolution=resolution,
                 actor_name=actor_name,

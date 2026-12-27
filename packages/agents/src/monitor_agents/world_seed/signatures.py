@@ -12,6 +12,7 @@ be anchored to a named location and named NPCs from the material.
 from __future__ import annotations
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -50,6 +51,7 @@ class StartOptionsSignature(dspy.Signature):  # type: ignore[misc]
     min_options: int = dspy.InputField(desc="Minimum number of start options to produce (2).")
     max_options: int = dspy.InputField(desc="Maximum number of start options to produce (4).")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     options_json: str = dspy.OutputField(
         desc=(
             "JSON array of 2-4 objects. Each object: "
@@ -81,6 +83,7 @@ class StartOptionsModule(dspy.Module):  # type: ignore[misc]
         # STANDARD role: creative composition worth a capable model.
         with dspy_context_for("world_seed", ModelRole.STANDARD):
             return self.predict(
+                language=language_for(),
                 world_material=world_material,
                 system_name=system_name,
                 tone=tone,

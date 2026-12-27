@@ -6,6 +6,7 @@ IMPORTS FROM: dspy
 """
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -35,6 +36,7 @@ class RecapSignature(dspy.Signature):  # type: ignore[misc]
     story_ledger: str = dspy.InputField(desc="One entry per finished scene: what happened and when")
     tone_context: str = dspy.InputField(desc="Narrative tone and voice guidance")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     recap_markdown: str = dspy.OutputField(desc="Compelling markdown summary of the story so far")
 
 
@@ -58,6 +60,7 @@ class RecapModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("recap", role or ModelRole.STANDARD):
             return self.generate(
+                language=language_for(),
                 story_outline=story_outline,
                 scene_summaries=scene_summaries,
                 significant_facts=significant_facts,
@@ -81,6 +84,7 @@ class ArcBeatsSignature(dspy.Signature):  # type: ignore[misc]
     )
     detail: str = dspy.InputField(desc="Length control: short, standard, or detailed")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     arc_beats: str = dspy.OutputField(
         desc="Markdown bullet list of the major beats of this chunk of scenes, oldest first"
     )
@@ -112,6 +116,7 @@ class CampaignRecapSignature(dspy.Signature):  # type: ignore[misc]
     plot_threads: str = dspy.InputField(desc="Open and resolved plot threads as JSON")
     detail: str = dspy.InputField(desc="Length control: short, standard, or detailed")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     recap_markdown: str = dspy.OutputField(desc="Markdown campaign recap with the sections above")
 
 
@@ -138,6 +143,7 @@ class ArcRecapModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("arc_recap_beats", role or ModelRole.STANDARD):
             return self.beats(
+                language=language_for(),
                 story_outline=story_outline,
                 scene_recaps=scene_recaps,
                 detail=detail,
@@ -155,6 +161,7 @@ class ArcRecapModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("arc_recap_synthesize", role or ModelRole.STANDARD):
             return self.campaign(
+                language=language_for(),
                 story_outline=story_outline,
                 arc_beats=arc_beats,
                 significant_facts=significant_facts,

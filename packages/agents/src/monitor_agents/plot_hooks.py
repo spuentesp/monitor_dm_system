@@ -66,6 +66,21 @@ class PlotHook(BaseModel):
     )
 
 
+def _fact_text(fact: dict[str, Any]) -> str:
+    """A fact's sentence: ``statement`` in the graph, ``content``/``text`` in older callers."""
+    return str(fact.get("statement") or fact.get("content") or fact.get("text") or "")
+
+
+def _str_id(value: Any) -> str | None:
+    return str(value) if value else None
+
+
+def _known_id(value: str | None, known: set[str]) -> str | None:
+    """The id, if it is one of the facts that were shown."""
+    clean = str(value or "").strip().removeprefix("fact:")
+    return clean if clean in known else None
+
+
 class Contradiction(BaseModel):
     """A detected contradiction in the canon."""
 
@@ -82,8 +97,12 @@ class Contradiction(BaseModel):
         description="semantic | timeline | location | relationship | rule",
     )
     scope: str = Field(default="universe", description="universe | story | scene")
+    # Graph facts in conflict: a retcon retires one of them (CF-5).
     fact_a_id: str | None = None
     fact_b_id: str | None = None
+    # Events in conflict (timeline checks). They are not facts and cannot be retconned.
+    event_a_id: str | None = None
+    event_b_id: str | None = None
     suggested_resolutions: list[str] = Field(
         default_factory=lambda: [
             "retcon_older",
@@ -355,9 +374,15 @@ class PlotHookAgent(BaseAgent):
             events = []
 
         # 3. Build fact list for contradiction analysis
-        fact_list = []
-        for f in facts[:30]:
-            fact_list.append(f"- [{f.get('canon_level', 'unknown')}] {f.get('content', f.get('text', 'No content'))}")
+        # Facts carry their text in ``statement``; reading ``content`` sent the
+        # model a list of "No content" lines. Each line carries its id so a
+        # resolution can retcon the very fact that loses (CF-5).
+        shown = facts[:30]
+        fact_list = [
+            f"- [fact:{f.get('id', '?')}] [{f.get('canon_level', 'unknown')}] {_fact_text(f) or 'No content'}"
+            for f in shown
+        ]
+        shown_ids = {str(f.get("id")) for f in shown if f.get("id")}
 
         # 4. Use LLM to detect contradictions
         messages = [
@@ -369,7 +394,9 @@ class PlotHookAgent(BaseAgent):
                     "(statements that cannot both be true). Classify each conflict as "
                     "semantic, timeline, location, relationship, or rule. Rate severity as: "
                     "low (flavor inconsistency), medium (notable contradiction), "
-                    "high (plot-breaking contradiction)."
+                    "high (plot-breaking contradiction). Each fact starts with its id, as "
+                    "[fact:ID]. Copy the two statements into fact_a and fact_b, and their IDs "
+                    "(without 'fact:') into fact_a_id and fact_b_id."
                 ),
             },
             {
@@ -391,7 +418,17 @@ class PlotHookAgent(BaseAgent):
             )
             return [
                 *self._timeline_contradictions(events, scope=scope),
-                *[contradiction.model_copy(update={"scope": scope}) for contradiction in result.contradictions],
+                *[
+                    contradiction.model_copy(
+                        update={
+                            "scope": scope,
+                            # An id the model made up must not point a retcon at the wrong fact.
+                            "fact_a_id": _known_id(contradiction.fact_a_id, shown_ids),
+                            "fact_b_id": _known_id(contradiction.fact_b_id, shown_ids),
+                        }
+                    )
+                    for contradiction in result.contradictions
+                ],
             ]
         except Exception:  # noqa: BLE001  # reason: boundary logs and degrades gracefully (in detect_contradictions)
             logger.warning("LLM contradiction detection failed", exc_info=True)
@@ -807,8 +844,8 @@ class PlotHookAgent(BaseAgent):
                         suggestion="Correct the event timing or retcon the event.",
                         conflict_type="timeline",
                         scope=scope,
-                        fact_a_id=event_id or None,
-                        fact_b_id=event_id or None,
+                        event_a_id=event_id or None,
+                        event_b_id=event_id or None,
                     )
                 )
             for later_id in event.get("timeline_before") or []:
@@ -823,8 +860,8 @@ class PlotHookAgent(BaseAgent):
                             suggestion="Remove one of the conflicting timeline edges.",
                             conflict_type="timeline",
                             scope=scope,
-                            fact_a_id=event_id or None,
-                            fact_b_id=str(later_id),
+                            event_a_id=event_id or None,
+                            event_b_id=str(later_id),
                         )
                     )
         return contradictions[:10]
@@ -865,17 +902,19 @@ class PlotHookAgent(BaseAgent):
         # Group facts by entity
         entity_facts: dict[str, list[dict[str, Any]]] = {}
         for f in facts:
-            entity_id = f.get("entity_id", f.get("source_id", ""))
-            if entity_id:
-                entity_facts.setdefault(entity_id, []).append(f)
+            entity_ids = f.get("entity_ids") or [f.get("entity_id", f.get("source_id", ""))]
+            for entity_id in entity_ids:
+                if entity_id:
+                    entity_facts.setdefault(str(entity_id), []).append(f)
 
         for entity_id, entity_fact_list in entity_facts.items():
             if len(entity_fact_list) < 2:
                 continue
             for i, fa in enumerate(entity_fact_list):
                 for fb in entity_fact_list[i + 1 :]:
-                    text_a = fa.get("content", fa.get("text", ""))
-                    text_b = fb.get("content", fb.get("text", ""))
+                    text_a = _fact_text(fa)
+                    text_b = _fact_text(fb)
+                    ids = {"fact_a_id": _str_id(fa.get("id")), "fact_b_id": _str_id(fb.get("id"))}
                     content_a = text_a.lower()
                     content_b = text_b.lower()
 
@@ -897,6 +936,7 @@ class PlotHookAgent(BaseAgent):
                                 suggestion=("Review both facts and determine which is canonical."),
                                 conflict_type="semantic",
                                 scope=scope,
+                                **ids,
                             )
                         )
                         continue
@@ -913,6 +953,7 @@ class PlotHookAgent(BaseAgent):
                                     suggestion=(f"Resolve the {word_a}/{word_b} conflict for this entity."),
                                     conflict_type="semantic",
                                     scope=scope,
+                                    **ids,
                                 )
                             )
                             break
@@ -937,6 +978,7 @@ class PlotHookAgent(BaseAgent):
                                     suggestion=("Determine where this entity currently is."),
                                     conflict_type="location",
                                     scope=scope,
+                                    **ids,
                                 )
                             )
 

@@ -12,6 +12,7 @@ inputs are the JSON state, the output is typed.
 from __future__ import annotations
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -29,6 +30,7 @@ class InitiativeNarrationSignature(dspy.Signature):  # type: ignore[misc]
         desc="JSON list of {name, side, initiative, tiebreak} in the order they will act"
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     narration: str = dspy.OutputField(desc="2-4 sentences announcing the order")
 
 
@@ -46,6 +48,7 @@ class ConditionExplanationSignature(dspy.Signature):  # type: ignore[misc]
         default="none",
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     explanation: str = dspy.OutputField(desc="2-3 sentences explaining the condition")
 
 
@@ -59,6 +62,7 @@ class EncounterSummarySignature(dspy.Signature):  # type: ignore[misc]
 
     state_json: str = dspy.InputField(desc="JSON of the final encounter state")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     summary: str = dspy.OutputField(desc="3-5 sentences summarizing the encounter")
 
 
@@ -73,15 +77,15 @@ class CombatModule(dspy.Module):  # type: ignore[misc]
 
     def narrate_initiative(self, combatants_json: str, role: ModelRole | None = None) -> str:
         with dspy_context_for("combat", role or ModelRole.LIGHT):
-            prediction = self.narrate(combatants_json=combatants_json)
+            prediction = self.narrate(language=language_for(), combatants_json=combatants_json)
         return str(prediction.narration)
 
     def explain_condition(self, condition: str, system_context: str, role: ModelRole | None = None) -> str:
         with dspy_context_for("combat", role or ModelRole.LIGHT):
-            prediction = self.explain(condition=condition, system_context=system_context)
+            prediction = self.explain(language=language_for(), condition=condition, system_context=system_context)
         return str(prediction.explanation)
 
     def summarize_encounter(self, state_json: str, role: ModelRole | None = None) -> str:
         with dspy_context_for("combat", role or ModelRole.LIGHT):
-            prediction = self.summarize(state_json=state_json)
+            prediction = self.summarize(language=language_for(), state_json=state_json)
         return str(prediction.summary)

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { gmApi, ApiError } from "@/lib/api";
+import { gmApi, ApiError, storiesApi } from "@/lib/api";
 import type { Contradiction } from "@/lib/types";
 import { ContradictionsPanel } from "./ContradictionsPanel";
 
@@ -27,6 +27,9 @@ function renderPanel() {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(storiesApi, "listStories").mockResolvedValue({
+    stories: [{ id: "s-1", title: "The Long Night" }],
+  } as unknown as Awaited<ReturnType<typeof storiesApi.listStories>>);
 });
 
 describe("ContradictionsPanel", () => {
@@ -100,5 +103,61 @@ describe("ContradictionsPanel", () => {
       </QueryClientProvider>,
     );
     expect(screen.getByText(/select a universe to detect contradictions/i)).toBeInTheDocument();
+  });
+
+  it("sends both fact ids with a retcon so the losing fact can be retired (CF-5)", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({
+      contradictions: [{ ...CONTRADICTION, fact_a_id: "fa-1", fact_b_id: "fb-2" }],
+    });
+    const resolve = vi.spyOn(gmApi, "resolveContradiction").mockResolvedValue({ proposal_id: "p-1" });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Resolution" }), "retcon_older");
+    // The stories load once there is something to review: wait for them.
+    await screen.findByRole("option", { name: "The Long Night" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
+    await user.click(screen.getByRole("button", { name: "Resolve" }));
+
+    await waitFor(() => expect(resolve).toHaveBeenCalled());
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resolution: "retcon_older",
+        fact_a_id: "fa-1",
+        fact_b_id: "fb-2",
+        story_id: "s-1",
+      }),
+    );
+  });
+
+  it("asks which story reviews a resolution found across the universe", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({ contradictions: [CONTRADICTION] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+
+    // Without a story the route refuses it (422): the button says so first.
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeDisabled();
+    // The stories load once there is something to review: wait for them.
+    await screen.findByRole("option", { name: "The Long Night" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review in story" }), "s-1");
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled();
+  });
+
+  it("does not offer a retcon when the facts have no ids", async () => {
+    vi.spyOn(gmApi, "detectContradictions").mockResolvedValue({ contradictions: [CONTRADICTION] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: /detect/i }));
+    await screen.findByText("The king is dead");
+
+    expect(screen.getByRole("option", { name: "Retcon older fact" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Retcon newer fact" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Create explanation fact" })).toBeEnabled();
   });
 });

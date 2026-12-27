@@ -255,6 +255,7 @@ class QuickWorldBuilder:
             KnowledgePackType,
         )
         from monitor_data.tools.mongodb_tools import mongodb_create_knowledge_pack
+        from monitor_data.tenancy import acting_owner
 
         from monitor_agents.canonkeeper.agent import CanonKeeper
 
@@ -266,6 +267,8 @@ class QuickWorldBuilder:
                 properties={"want": e["want"]} if e.get("want") else {},
                 tags=e.get("tags", []),
                 source_ref="quick-world",
+                # A quick world's people and places are its own, not templates (I-4).
+                is_individual=True,
             )
             for e in entities
         ]
@@ -279,6 +282,7 @@ class QuickWorldBuilder:
                     description="Generated from a seed via Forge Quick Start.",
                     pack_type=KnowledgePackType.SETTING_SUPPLEMENT,
                     status=KnowledgePackStatus.READY,
+                    owner_id=acting_owner(),
                     entity_archetypes=entity_archetypes,
                     lore_facts=lore,
                     axioms=axioms,

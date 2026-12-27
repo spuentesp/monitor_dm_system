@@ -137,6 +137,49 @@ class TestCF5Contradictions:
         assert params.content["fact_a"] == "The king is alive"
         assert params.proposal_type == "contradiction_resolution"
 
+    @patch("monitor_ui.routers.gm_tools.require_universe_owner", new_callable=AsyncMock)
+    @patch("monitor_ui.routers.gm_tools.mongodb_create_proposed_change")
+    def test_a_retcon_carries_both_fact_ids(self, mock_create: Mock, _mock_owner: AsyncMock) -> None:
+        mock_create.return_value = SimpleNamespace(proposal_id=uuid4())
+        fact_a, fact_b = uuid4(), uuid4()
+        resp = client.post(
+            "/api/gm/contradictions/resolve",
+            json={
+                "universe_id": str(uuid4()),
+                "story_id": str(uuid4()),
+                "fact_a": "The king is alive",
+                "fact_b": "The king was killed",
+                "fact_a_id": str(fact_a),
+                "fact_b_id": str(fact_b),
+                "resolution": "retcon_older",
+                "explanation": "The death was staged.",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        content = mock_create.call_args.args[0].content
+        assert (content["fact_a_id"], content["fact_b_id"]) == (str(fact_a), str(fact_b))
+
+    @pytest.mark.parametrize("resolution", ["retcon_older", "retcon_newer"])
+    @patch("monitor_ui.routers.gm_tools.require_universe_owner", new_callable=AsyncMock)
+    @patch("monitor_ui.routers.gm_tools.mongodb_create_proposed_change")
+    def test_a_retcon_without_fact_ids_is_refused(
+        self, mock_create: Mock, _mock_owner: AsyncMock, resolution: str
+    ) -> None:
+        """Without ids nothing says which fact to retire (CF-5)."""
+        resp = client.post(
+            "/api/gm/contradictions/resolve",
+            json={
+                "universe_id": str(uuid4()),
+                "story_id": str(uuid4()),
+                "fact_a": "The king is alive",
+                "fact_b": "The king was killed",
+                "resolution": resolution,
+                "explanation": "The death was staged.",
+            },
+        )
+        assert resp.status_code == 422
+        mock_create.assert_not_called()
+
     def test_contradiction_schema_exposes_resolution_choices(self) -> None:
         contradiction = Contradiction(
             fact_a="A",

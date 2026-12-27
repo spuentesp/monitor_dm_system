@@ -13,6 +13,10 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
   const [scope, setScope] = useState<"universe" | "story" | "scene">("universe");
   const [storyId, setStoryId] = useState("");
   const [sceneId, setSceneId] = useState("");
+  // A resolution goes to a story's review queue. In universe scope the GM picks
+  // which one; otherwise it is the story being checked.
+  const [reviewStoryId, setReviewStoryId] = useState("");
+  const targetStoryId = scope === "universe" ? reviewStoryId : storyId;
   const [resolution, setResolution] = useState<
     "retcon_older" | "retcon_newer" | "apparent_contradiction" | "explanation_fact"
   >("explanation_fact");
@@ -25,7 +29,8 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
   const { data: storiesData } = useQuery({
     queryKey: ["universe-stories", universeId],
     queryFn: () => storiesApi.listStories({ universe_id: universeId!, limit: 100 }),
-    enabled: !!universeId && scope !== "universe",
+    // Also in universe scope: a resolution needs a story to be reviewed in.
+    enabled: !!universeId && (scope !== "universe" || contradictions.length > 0),
     staleTime: 15_000,
   });
   const stories = storiesData?.stories ?? [];
@@ -74,10 +79,12 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
     mutationFn: (c: Contradiction) =>
       gmApi.resolveContradiction({
         universe_id: universeId!,
-        story_id: scope === "universe" ? null : storyId || null,
+        story_id: targetStoryId || null,
         scene_id: scope === "scene" ? sceneId || null : null,
         fact_a: c.fact_a,
         fact_b: c.fact_b,
+        fact_a_id: c.fact_a_id ?? null,
+        fact_b_id: c.fact_b_id ?? null,
         conflict_type: c.conflict_type ?? "semantic",
         resolution,
         explanation: `${c.explanation} Resolution: ${resolution.replace(/_/g, " ")}.`,
@@ -195,19 +202,38 @@ export function ContradictionsPanel({ universeId }: { universeId: string | null 
             <p className="text-xs text-cyan-400/80">💡 {c.suggestion}</p>
             <div className="flex items-center gap-1 pt-1">
               <select
+                aria-label="Resolution"
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value as typeof resolution)}
                 className="input-cyber py-1 text-xs"
               >
-                <option value="retcon_older">Retcon older fact</option>
-                <option value="retcon_newer">Retcon newer fact</option>
+                {/* A retcon retires one of the two graph facts, so it needs both ids. */}
+                <option value="retcon_older" disabled={!(c.fact_a_id && c.fact_b_id)}>Retcon older fact</option>
+                <option value="retcon_newer" disabled={!(c.fact_a_id && c.fact_b_id)}>Retcon newer fact</option>
                 <option value="apparent_contradiction">Mark apparent contradiction</option>
                 <option value="explanation_fact">Create explanation fact</option>
               </select>
+              {scope === "universe" && (
+                <select
+                  aria-label="Review in story"
+                  value={reviewStoryId}
+                  onChange={(e) => setReviewStoryId(e.target.value)}
+                  className="input-cyber py-1 text-xs max-w-[130px]"
+                >
+                  <option value="">Review in story…</option>
+                  {stories.map((s) => (
+                    <option key={s.id} value={s.id}>{s.title}</option>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
                 onClick={() => resolveMutation.mutate(c)}
-                disabled={resolveMutation.isPending}
+                disabled={
+                  resolveMutation.isPending ||
+                  !targetStoryId ||
+                  (resolution.startsWith("retcon") && !(c.fact_a_id && c.fact_b_id))
+                }
                 className="text-[10px] px-2 py-1 rounded border border-cyan-500/25 text-cyan-300 hover:bg-cyan-500/10"
               >
                 Resolve

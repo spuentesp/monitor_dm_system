@@ -1482,6 +1482,8 @@ export interface Contradiction {
   scope?: string;
   fact_a_id?: string | null;
   fact_b_id?: string | null;
+  event_a_id?: string | null;
+  event_b_id?: string | null;
   suggested_resolutions?: string[];
 }
 
@@ -2213,4 +2215,12 @@ export interface MarketplaceImportResult {
   name: string;
   counts: Record<string, number> | null;
   error_count: number;
+}
+
+/** M-36: whether the world is still moving after the last scene. */
+export interface WorldStatus {
+  status: "advancing" | "ready" | "failed";
+  phase?: string | null;
+  scene_id?: string | null;
+  error?: string | null;
 }

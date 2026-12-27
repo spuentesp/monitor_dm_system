@@ -7,6 +7,9 @@ agents who resolve off-screen faction agency and world ripples.
 
 import dspy
 
+from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
+from monitor_agents.utils.world_language import LANGUAGE_DESC
+
 
 class OpportunistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
     """
@@ -29,7 +32,8 @@ class OpportunistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
 
-    proposed_move: str = dspy.OutputField(desc="A bold, dramatic action or clock advancement.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
+    proposed_move: str = dspy.OutputField(desc=f"A bold, dramatic action or clock advancement. {WORLD_LANGUAGE_RULE}")
     reasoning: str = dspy.OutputField(desc="Why this move creates the best narrative tension.")
 
 
@@ -54,7 +58,8 @@ class RealistSimulacrumSignature(dspy.Signature):  # type: ignore[misc]
         )
     )
 
-    proposed_move: str = dspy.OutputField(desc="A logical, grounded action or clock advancement.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
+    proposed_move: str = dspy.OutputField(desc=f"A logical, grounded action or clock advancement. {WORLD_LANGUAGE_RULE}")
     reasoning: str = dspy.OutputField(desc="Why this move is the most believable response.")
 
 
@@ -84,10 +89,11 @@ class CouncilReconcilerSignature(dspy.Signature):  # type: ignore[misc]
     realist_move: str = dspy.InputField()
     world_tone: str = dspy.InputField(desc="The current session tone (e.g., Grim, Heroic).")
 
-    final_decision: str = dspy.OutputField(desc="The final synthesized move, in the language of the names and places in world_state.")
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
+    final_decision: str = dspy.OutputField(desc=f"The final synthesized move. {WORLD_LANGUAGE_RULE}")
     change_type: str = dspy.OutputField(desc="entity_update, create_fact, or clock_advance")
     clock_tick: int = dspy.OutputField(desc="Amount to advance/retreat the clock (-2 to +2). Usually 0 or 1.")
     summary: str = dspy.OutputField(desc=(
             "What happened, in one or two sentences, as people of the world would tell it: no clocks, segments or "
-            "agendas. Use the language of the names and places in world_state."
+            f"agendas. {WORLD_LANGUAGE_RULE}"
         ))

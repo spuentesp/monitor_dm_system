@@ -17,6 +17,7 @@ new individuals, locations, and objects that should be tracked.
 from __future__ import annotations
 
 import dspy
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 
 class NarrativeEntityExtractionSignature(dspy.Signature):  # type: ignore[misc]
@@ -45,6 +46,7 @@ class NarrativeEntityExtractionSignature(dspy.Signature):  # type: ignore[misc]
     )
     universe_context: str = dspy.InputField(desc="Brief description of the universe/setting to ground entity types.")
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     new_entities: str = dspy.OutputField(
         desc=(
             "JSON array of new entities found in the narration. "
@@ -81,6 +83,7 @@ class NarrativeEntityExtractionModule(dspy.Module):  # type: ignore[misc]
 
         with dspy_context_for("indexer", ModelRole.LIGHT):
             return self.extract(
+                language=language_for(),
                 narration=narration,
                 known_entities=known_entities,
                 universe_context=universe_context,

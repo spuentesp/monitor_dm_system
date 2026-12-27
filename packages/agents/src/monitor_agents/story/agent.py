@@ -213,6 +213,7 @@ class StoryAgent(BaseAgent):
 
         from monitor_agents.services.roleplay_error_recorder import RoleplayErrorRecorder
         from monitor_agents.story.story import StoryLedgerModule
+        from monitor_agents.utils.world_language import world_language
 
         moves = list(agenda_moves or [])
         turns_text = _render_turns_for_prompt(scene_turns)
@@ -224,6 +225,7 @@ class StoryAgent(BaseAgent):
         open_questions: list[str] = []
 
         module = StoryLedgerModule()
+        language = await world_language(state.universe_id)
 
         def _write() -> Any:
             return module.forward(
@@ -231,6 +233,7 @@ class StoryAgent(BaseAgent):
                 previous_ledger=previous_text or "(this is the first scene)",
                 agenda_moves="; ".join(moves) if moves else "(the world stood still)",
                 scene_time=scene_time,
+                language=language,
             )
 
         try:
@@ -753,40 +756,41 @@ class StoryAgent(BaseAgent):
 
         # 3. Run Simulacrum council
         sim = SimulacrumAgent()
-        proposals = await sim.run_world_tick(
-            universe_id=state.universe_id,
-            current_time=new_time,
-            recent_high_impact_events=recent,
-            world_tone=state.world_tone,
-        )
+        factory = get_agent_factory()
+        keeper = factory.create_canonkeeper()
+        stated: set[str] = set()
 
-        # 4. Commit simulation outcomes via CanonKeeper
-        if proposals:
-            factory = get_agent_factory()
-            keeper = factory.create_canonkeeper()
-            # Nobody reviews these moves, so one that clashes with the world as
-            # it stands is dropped instead of becoming canon.
-            stated: set[str] = set()
+        async def commit_moves(proposals: list[dict[str, Any]]) -> tuple[int, list[str]]:
+            """Write the moves the world allows; return how many, and the dropped ones."""
+            moves: list[tuple[dict[str, Any], str, str]] = []
             for p in proposals:
-                change_type = p.get("change_type")
-                actor_id = p["content"].get("actor_id")
                 actor_name = p["content"].get("actor_name") or p["content"].get("owner_name") or "Unknown"
                 # A fact is one statement. A long move keeps its full text in
                 # the properties and is stated by its summary.
                 move_details = p["content"].get("move_details") or p["summary"]
                 if len(move_details) > _MAX_MOVE_STATEMENT:
                     move_details = str(p["content"].get("move_summary") or p["summary"])[:_MAX_MOVE_STATEMENT]
-
                 # The council proposes some moves twice: as a clock and as a fact.
                 move = f"{actor_name}: {move_details}"
-                if move in stated:
-                    continue
-                stated.add(move)
+                if move not in stated:
+                    stated.add(move)
+                    moves.append((p, actor_name, move_details))
 
-                clash = await keeper.check_live_entry(state.universe_id, move)
-                if clash.get("has_contradiction"):
-                    logger.warning("Off-screen move of %s dropped: %s", actor_name, clash.get("explanation"))
+            # Nobody reviews these moves: one the world denies is dropped
+            # instead of becoming canon. Plans and changes of course pass.
+            # The judgments do not depend on each other, so they run together.
+            verdicts = await asyncio.gather(
+                *(keeper.check_offscreen_move(state.universe_id, f"{actor}: {details}") for _, actor, details in moves)
+            )
+            written, dropped = 0, []
+            for (p, actor_name, move_details), verdict in zip(moves, verdicts, strict=True):
+                change_type = p.get("change_type")
+                actor_id = p["content"].get("actor_id")
+                if verdict.get("impossible"):
+                    logger.warning("Off-screen move of %s dropped: %s", actor_name, verdict.get("reason"))
+                    dropped.append(f"{actor_name}: {move_details} (not possible: {verdict.get('reason')})")
                     continue
+                written += 1
 
                 if change_type == "clock_advance" and actor_id:
                     # Progress a specific objective clock in Neo4j
@@ -836,6 +840,30 @@ class StoryAgent(BaseAgent):
                         "entity_ids": [UUID(actor_id)] if actor_id else [],
                     }
                     await keeper.create_fact(fact_params)
+
+            return written, dropped
+
+        # The council plans from what happened, the moves the world allows are
+        # written, and if it denied every one the council plans once more,
+        # told why (P-1): the world must not stand still over one bad plan.
+        proposals = await sim.run_world_tick(
+            universe_id=state.universe_id,
+            current_time=new_time,
+            recent_high_impact_events=recent,
+            world_tone=state.world_tone,
+        )
+        written, dropped = await commit_moves(proposals or [])
+        if proposals and not written and dropped:
+            retry = await sim.run_world_tick(
+                universe_id=state.universe_id,
+                current_time=new_time,
+                recent_high_impact_events=[
+                    *recent,
+                    *({"statement": f"Rejected plan, choose another: {d}"} for d in dropped),
+                ],
+                world_tone=state.world_tone,
+            )
+            await commit_moves(retry or [])
 
         logger.info(f"World tick {state.world_ticks} resolved. Time: {new_time}")
 

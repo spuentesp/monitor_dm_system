@@ -39,6 +39,7 @@ def _patch_common_analyzer_dependencies(monkeypatch, analyzer):
         "monitor_agents.analyzer._core.mongodb_create_knowledge_pack",
         _fake_create_pack,
     )
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_document_owner", lambda _doc: None)
     monkeypatch.setattr(
         "monitor_agents.analyzer._core.mongodb_update_knowledge_pack",
         lambda *_args, **_kwargs: None,
@@ -252,6 +253,34 @@ def test_batched_extraction_module_raises_max_tokens_for_large_outputs(monkeypat
         "role": module._role,
         "max_tokens": 16384,
     }
+
+
+@pytest.mark.asyncio
+async def test_the_uploader_owns_the_pack_made_from_their_document(monkeypatch):
+    """I-1: an unowned pack was hidden from its uploader's pack list."""
+    analyzer = Analyzer()
+    _patch_common_analyzer_dependencies(monkeypatch, analyzer)
+    unknown, uploaded = uuid4(), uuid4()
+    owners = {str(uploaded): "owner-1"}
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_document_owner", lambda doc: owners.get(str(doc)))
+    created = []
+
+    def _create(params):
+        created.append(params)
+        raise RuntimeError("stop after the pack is made")
+
+    monkeypatch.setattr("monitor_agents.analyzer._core.mongodb_create_knowledge_pack", _create)
+    with pytest.raises(RuntimeError, match="stop after"):
+        await analyzer.analyze_source(
+            job_id=uuid4(),
+            source_name="Puerto",
+            source_document_ids=[unknown, uploaded],
+            pack_name="Puerto",
+            pack_type=KnowledgePackType.SETTING_SUPPLEMENT,
+            analysis_layers=["entities"],
+            auto_apply=False,
+        )
+    assert created[0].owner_id == "owner-1"
 
 
 @pytest.mark.asyncio
@@ -1075,3 +1104,51 @@ def test_infer_relationships_orphan_rescue_pass():
     # The rescued relationship should be in the result.
     found_animalism = any(r.from_entity == "Animalism" and r.to_entity == "Brujah" for r in result)
     assert found_animalism, f"Orphan rescue should have produced Animalism → Brujah, got result: {result}"
+
+
+@pytest.mark.asyncio
+async def test_a_books_individuals_are_told_from_its_kinds(monkeypatch):
+    """I-4: named people and places are the world's own; kinds stay templates."""
+    analyzer = Analyzer()
+    monkeypatch.setattr(analyzer, "_update_job", lambda *_a, **_k: None)
+    asked = {}
+
+    async def _call(module, **kwargs):
+        asked.update(kwargs)
+        return SimpleNamespace(individuals=["odila marn", "Faro Negro"])
+
+    monkeypatch.setattr(analyzer, "_call_module", _call)
+    entities = [
+        ExtractedEntityArchetype(name="Odila Marn", entity_type="character", description="Captain of the guard."),
+        ExtractedEntityArchetype(name="Faro Negro", entity_type="location", description="A basalt tower."),
+        ExtractedEntityArchetype(name="Captain", entity_type="character", description="A rank."),
+        ExtractedEntityArchetype(name="Lighthouse", entity_type="location", is_container=True),
+    ]
+    marked = await analyzer._mark_individuals(entities, uuid4())
+    assert [e.is_individual for e in marked] == [True, True, False, False]
+    assert "Lighthouse" not in asked["entities"]
+
+
+@pytest.mark.asyncio
+async def test_when_individuals_cannot_be_told_every_entity_stays_a_template(monkeypatch):
+    analyzer = Analyzer()
+    warned = []
+    monkeypatch.setattr(analyzer, "_update_job", lambda *_a, **k: warned.extend(k.get("warnings") or []))
+    monkeypatch.setattr(analyzer, "_call_module", AsyncMock(side_effect=TimeoutError()))
+    entities = [ExtractedEntityArchetype(name="Odila Marn", entity_type="character")]
+    assert [e.is_individual for e in await analyzer._mark_individuals(entities, uuid4())] == [False]
+    assert warned == ["Individuals pass failed: TimeoutError"]
+
+
+def test_the_individuals_pass_loads_its_own_model() -> None:
+    """I-4: the runner gives it no model; live, it failed on every book."""
+    from unittest.mock import MagicMock, patch
+
+    from monitor_agents.analyzer.analyzer import IndividualsModule
+
+    module = IndividualsModule()
+    module.judge = MagicMock(return_value="verdict")
+    with patch("monitor_agents.analyzer.analyzer.dspy_context_for") as context:
+        assert module.forward(entities="Bruno | npc | the innkeeper") == "verdict"
+    context.assert_called_once()
+    assert context.call_args.args[0] == "analyzer"

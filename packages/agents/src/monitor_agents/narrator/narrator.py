@@ -14,7 +14,10 @@ Split (per LIBRARY_PLAN §1.2):
 """
 
 import dspy
+
+from monitor_agents.utils.language_rule import LANGUAGE_RULE
 from monitor_agents.canonkeeper.world_changes import WORLD_CHANGES_DESC
+from monitor_agents.utils.world_language import LANGUAGE_DESC, UNKNOWN, language_for
 from monitor_data.schemas.llm_config import ModelRole
 
 from monitor_agents.dspy_runtime import dspy_context_for
@@ -55,6 +58,9 @@ class NarratorSignature(dspy.Signature):  # type: ignore[misc]
       is empty, narrate without assigning the character any clan, class, stats,
       or backstory — leave the character's identity undefined until the player
       defines it.
+
+    - Write every word in the language the player writes in, never mixing in
+      words, phrases or script of another language (names stay as they are).
 
     Markup: wrap physical actions/narration beats in *single asterisks*
     (e.g. *the door creaks open*). Leave spoken dialogue and normal prose
@@ -150,10 +156,12 @@ class NarratorSignature(dspy.Signature):  # type: ignore[misc]
             "in established facts and avoid contradicting prior turns."
         )
     )
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
 
     # Outputs
     narrative_text: str = dspy.OutputField(
         desc=(
+            f"{LANGUAGE_RULE} "
             "Never assign the player character identity facts (clan, class, species, stats, "
             "background) that are not present in the inputs. "
             "Never act or speak for a [PLAYER-CONTROLLED] character other than the "
@@ -186,7 +194,8 @@ class NarratorSignature(dspy.Signature):  # type: ignore[misc]
             "in the player's voice, that they could take from here. Concrete and "
             "grounded in the current scene — e.g. "
             '["Search the wreckage", "Hail the derelict", "Draw your sidearm"]. '
-            "These are optional prompts, never rails. Empty array [] if none fit."
+            "These are optional prompts, never rails. Empty array [] if none fit. "
+            f"{LANGUAGE_RULE}"
         )
     )
     npc_emotional_states: str = dspy.OutputField(
@@ -218,6 +227,7 @@ class ContextAssemblySignature(dspy.Signature):  # type: ignore[misc]
         desc="Optional compact source-profile hints (system name, taxonomy containers, alias lexicon, canon signal terms). Use these to prefer native terminology when ranking context."
     )
 
+    language: str = dspy.InputField(desc=LANGUAGE_DESC)
     summary: str = dspy.OutputField(
         desc=(
             "Concise, relevance-ranked context summary. "
@@ -255,6 +265,7 @@ class NarratorModule(dspy.Module):  # type: ignore[misc]
         context_summary: str = "",
         cast_context: str = "",
         role: ModelRole | None = None,
+        language: str = "",
     ) -> dspy.Prediction:
         with dspy_context_for("narrator", role or ModelRole.HEAVY):
             # Field order matches NarratorSignature: static prefix first for caching.
@@ -270,6 +281,7 @@ class NarratorModule(dspy.Module):  # type: ignore[misc]
                 resolution_summary=resolution_summary,
                 setting_anchor=setting_anchor,
                 context_summary=context_summary,
+                language=language or UNKNOWN,
             )
 
 
@@ -292,6 +304,7 @@ class ContextAssemblyModule(dspy.Module):  # type: ignore[misc]
     ) -> dspy.Prediction:
         with dspy_context_for("context_assembly", ModelRole.STANDARD):
             return self.summarise(
+                language=language_for(),
                 player_action=player_action,
                 raw_entities=raw_entities,
                 raw_memories=raw_memories,

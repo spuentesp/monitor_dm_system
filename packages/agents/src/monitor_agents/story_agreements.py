@@ -1,6 +1,7 @@
 """Typed Session Zero story agreements and LLM-backed summarization."""
 
 from __future__ import annotations
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 import asyncio
 from datetime import datetime
@@ -72,6 +73,7 @@ if _DSPY_AVAILABLE:
         default_tone: str = dspy.InputField(desc="Tone selected during setup.")
         interview_transcript: str = dspy.InputField(desc="Three categorized questions and answers.")
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         story_premise: str = dspy.OutputField(desc="The desired story or central situation.")
         themes: list[str] = dspy.OutputField(desc="Themes the player actively wants explored.")
         tone: str = dspy.OutputField(desc="Agreed tone; default_tone when unchanged.")
@@ -86,7 +88,7 @@ if _DSPY_AVAILABLE:
             self._predict = dspy.Predict(StoryAgreementsSignature)
 
         def forward(self, **kwargs: Any) -> Any:
-            return self._predict(**kwargs)
+            return self._predict(language=language_for(), **kwargs)
 
 
 def _as_string_list(value: Any) -> list[str]:

@@ -21,6 +21,8 @@ from typing import Any
 import json_repair
 from monitor_data.schemas.relationships import RelationshipType, StateTag
 
+from monitor_agents.utils.language_rule import WORLD_LANGUAGE_RULE
+
 logger = logging.getLogger(__name__)
 
 WORLD_CHANGE = "world_change"
@@ -56,7 +58,7 @@ def _changes_desc(what: str, names: str) -> str:
         "as done. Never report an attempt that failed, a threat, a plan, a lie or a rumour as if it "
         "had happened. Report each change once, and not again if prior turns already established it.\n"
         "Each item: {"
-        '"summary": one full sentence stating the new truth, '
+        f'"summary": one full sentence stating the new truth ({WORLD_LANGUAGE_RULE}), '
         f'"entities": [exact names, as written in {names}, of everyone and everything it is about], '
         '"state": {"entity": name, "add_tags": [], "remove_tags": []} or null, '
         '"relationship": {"from": name, "type": TYPE, "to": name, "ended": true|false} or null}.\n'

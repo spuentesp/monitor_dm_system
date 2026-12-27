@@ -82,6 +82,7 @@ uses this same metric to optimize automatically.
 """
 
 from __future__ import annotations
+from monitor_agents.utils.world_language import LANGUAGE_DESC, language_for
 
 import asyncio
 import logging
@@ -367,6 +368,7 @@ if _DSPY_AVAILABLE:
 
         # ── OUTPUTS ──
 
+        language: str = dspy.InputField(desc=LANGUAGE_DESC)
         intent_type: str = dspy.OutputField(
             desc="meta / ooc / query / dialogue / action",
         )
@@ -432,6 +434,7 @@ if _DSPY_AVAILABLE:
             recent_turns: str,
         ) -> dspy.Prediction:
             return self.predict(
+                language=language_for(),
                 character_name=character_name,
                 character_role=character_role,
                 play_mode=play_mode,
